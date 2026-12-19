@@ -119,6 +119,8 @@ internal static class UiRegression
             form.ClientSize.Width, form.ClientSize.Height);
         using (Bitmap window = new Bitmap(form.Width, form.Height))
         {
+            if (!new Rectangle(Point.Empty, window.Size).Contains(clientBounds))
+                throw new InvalidOperationException("Capture bounds for " + name + " exceed the window: " + clientBounds + " vs " + window.Size);
             form.DrawToBitmap(window, new Rectangle(Point.Empty, window.Size));
             using (Bitmap client = window.Clone(clientBounds, PixelFormat.Format32bppArgb))
                 client.Save(Path.Combine(output, name), ImageFormat.Png);
@@ -633,7 +635,8 @@ internal static class UiRegression
         using (Form form = MainForm())
         {
             Prepare(form);
-            form.ClientSize = new Size(1060, 716);
+            // The form already chooses its default size from the desktop work area.
+            // Keep captures inside that window even on a 1024-wide Windows runner.
             Call(form, "SetLanguage", false);
             object game = New("DetectedGame");
             Set(game, "Name", "Hành trình trên đảo");
