@@ -17,14 +17,14 @@ internal static class UiRegression
 {
     private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
     private static Assembly application;
-    private static string output;
+    private static string output, sandboxPath;
     private static int passed;
     private static int failed;
 
     [DllImport("dwmapi.dll", ExactSpelling = true)]
     private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
 
-    private static object Field(object target, string name) { return target.GetType().GetField(name, Members).GetValue(target); }
+    private static object Field(object target, string name) { var f = target.GetType().GetField(name, Members); return f == null ? Property(target, name) : f.GetValue(target); }
     private static void Set(object target, string name, object value) { target.GetType().GetField(name, Members).SetValue(target, value); }
     private static void SetProperty(object target, string name, object value) { target.GetType().GetProperty(name, Members).SetValue(target, value, null); }
     private static object Property(object target, string name) { return target.GetType().GetProperty(name, Members).GetValue(target, null); }
@@ -44,6 +44,47 @@ internal static class UiRegression
         object item = New("AchievementItem");
         Set(item, "Id", id); Set(item, "Name", name); Set(item, "Description", description); Set(item, "Achieved", achieved);
         return item;
+    }
+
+    private static Form MainForm()
+    {
+        return (Form)Activator.CreateInstance(application.GetType("UmiAchievementClaimer.ClaimerForm"),
+            Members, null, new object[] { false }, null);
+    }
+
+    private static Array Typed(object[] items)
+    {
+        var data = Array.CreateInstance(items[0].GetType(), items.Length);
+        for (int i = 0; i < items.Length; i++) data.SetValue(items[i], i);
+        return data;
+    }
+    private static void Key(Form form, Keys key)
+    {
+        Call(form, "ProcessCmdKey", new object[] { new Message(), key });
+        Application.DoEvents();
+    }
+    private static bool NoOverlap(object parent, params string[] names)
+    {
+        Control[] visible = names.Select(n => Control(parent, n)).Where(c => c.Visible).ToArray();
+        return visible.All(FitsParent) && visible.All(a => visible.All(b => ReferenceEquals(a, b) || !a.Bounds.IntersectsWith(b.Bounds)));
+    }
+    private static bool FitsButtons(Control root)
+    {
+        bool ok = true;
+        foreach (var b in Descendants(root).OfType<Button>().Where(c => c.Visible && c.GetType().Name == "UmiButton" && c.Text.Length > 0))
+        {
+            int d = Math.Min(b.Height - 4, Math.Max(15, b.Font.Height));
+            int icon = Convert.ToString(Property(b, "IconKind")) == "None" ? 0 : d + Math.Max(4, d / 3);
+            int arrow = (bool)Property(b, "ShowArrow") ? d : 0;
+            int width = TextRenderer.MeasureText(b.Text, b.Font, new Size(32767,32767),
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+            if (b.Width - icon - arrow - b.Padding.Horizontal < width || b.Height < b.Font.Height || !FitsParent(b))
+            {
+                Console.WriteLine("CLIPPED " + b.Text + " in " + root.Name + " " + b.Bounds + " need " + (icon + arrow + b.Padding.Horizontal + width));
+                ok = false;
+            }
+        }
+        return ok;
     }
 
     private static void Prepare(Form form)
@@ -134,7 +175,7 @@ internal static class UiRegression
         EnsureOfflineArtwork(unlockedPath, Color.FromArgb(20, 89, 79), 64, 64);
         EnsureOfflineArtwork(lockedPath, Color.FromArgb(77, 45, 51), 64, 64);
 
-        using (Form form = (Form)New("ClaimerForm"))
+        using (Form form = MainForm())
         {
             Prepare(form);
             object grid = Field(form, "achievementList");
@@ -147,6 +188,7 @@ internal static class UiRegression
             Set(game, "InterfaceVersion", "STEAMUSERSTATS_INTERFACE_VERSION012");
             Set(form, "detectedGame", game);
             Call(form, "SetInformation", game);
+            Call(form, "ShowLibrary", false);
             Control(form, "pathBox").Text = (string)Field(game, "RootDirectory");
 
             object[] items = {
@@ -179,7 +221,7 @@ internal static class UiRegression
             coverView.Visible = true;
             Call(form, "SetAchievementControlsEnabled", true);
             Call(form, "UpdateClaimButtonState");
-            Check(coverView.Visible && ReferenceEquals(coverView.Image, cover), "fixture cover is assigned to the game sidebar");
+            Check(coverView.Visible && ReferenceEquals(coverView.Image, cover), "fixture cover is assigned to the game summary");
             Check(ReferenceEquals(Call(form, "GetAchievementImage", items[0]), images[lockedKey])
                 && ReferenceEquals(Call(form, "GetAchievementImage", items[1]), images[unlockedKey]),
                 "locked and unlocked rows resolve the corresponding cached icon");
@@ -194,13 +236,11 @@ internal static class UiRegression
             Application.DoEvents();
             Check(Control(form, "technicalPanel").Visible && Control(form, "logBox").Visible,
                 "minimum artwork layout opens technical details and activity log together");
-            Check(Inside(form, Control(form, "appIdValue")) && Inside(form, Control(form, "architectureValue"))
-                && Inside(form, Control(form, "dllValue")) && Inside(form, Control(form, "interfaceValue")),
-                "minimum artwork layout keeps game metadata and expanded technical values inside the client");
-            Control apiCell = Control(form, "dllValue").Parent;
-            Control interfaceCell = Control(form, "interfaceValue").Parent;
-            Check(!apiCell.Bounds.IntersectsWith(interfaceCell.Bounds),
-                "expanded Steam API and User Stats cells do not overlap");
+            Check(Inside(form, Control(form, "gameMeta")) && Control(form, "gameMeta").Text.Contains("620") &&
+                Control(form, "gameMeta").Text.Contains("x64") && Inside(form, Control(form, "dllValue")) &&
+                Inside(form, Control(form, "interfaceValue")), "game and technical metadata stay readable at minimum size");
+            Check(!Control(form, "dllValue").Bounds.IntersectsWith(Control(form, "interfaceValue").Bounds),
+                "technical values do not overlap at minimum size");
             Check(Inside(form, Control(form, "claimButton")) && Inside(form, Control(form, "searchBox")),
                 "minimum artwork layout keeps Claim and search inside the client");
             DataGridView minGrid = (DataGridView)Field(form, "achievementList");
@@ -267,7 +307,7 @@ internal static class UiRegression
                 Path.Combine(root, "synthetic-library-preferences.txt"));
             Type preflightType = application.GetType("UmiAchievementClaimer.SteamPreflight");
             object preflight = preflightType.GetMethod("Inspect", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
-                .Invoke(null, new object[] { null, false });
+                .Invoke(null, new object[] { null, false, true });
             Check(((IEnumerable)preflight).Cast<string>().Count() == 2,
                 "read-only preflight explains missing Steam and missing game");
 
@@ -280,62 +320,107 @@ internal static class UiRegression
             Check(found.All(x => ((string)Field(x, "Folder")).StartsWith(common + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)),
                 "Steam library ignores folders outside steamapps/common");
 
-            Type pickerType = application.GetType("UmiAchievementClaimer.SteamLibraryDialog");
-            using (Form dialog = (Form)Activator.CreateInstance(pickerType, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance,
-                null, new object[] { true, false }, null))
+            using (Form form = MainForm())
             {
-                Prepare(dialog);
-                CheckWindowTheme(dialog, "Steam library picker");
+                Prepare(form);
+                object library = Field(form, "libraryView");
                 Type gameType = application.GetType("UmiAchievementClaimer.SteamInstalledGame");
-                Array typedGames = Array.CreateInstance(gameType, found.Length);
-                for (int i = 0; i < found.Length; i++) typedGames.SetValue(found[i], i);
-                Call(dialog, "Populate", typedGames);
-                ListBox list = (ListBox)Field(dialog, "games");
-                TextBox query = (TextBox)Field(dialog, "query");
-                Check(list.Items.Count == 2, "Steam game picker shows installed game list");
-                Button favorite = (Button)Field(dialog, "favorite");
-                Button favoritesOnly = (Button)Field(dialog, "favoritesOnly");
+                Array typedGames = Typed(found);
+                Call(library, "Populate", (object)typedGames);
+                object field = Field(library, "Search");
+                TextBox query = (TextBox)Field(field, "Input");
+                Func<int> count = () => (int)Property(library, "ResultCount");
+                Button favorite = (Button)Field(library, "favorites");
+                var pool = (IList)Field(library, "tiles");
+                Check(count() == 2 && pool.Count == 2 && Control(form, "libraryView").Visible,
+                    "home uses inline library with the two installed fixture games");
+                Check((string)Field(Property(pool[0], "Game"), "AppId") == "620", "library alphabetical order");
+                ((Button)Field(pool[0], "star")).PerformClick();
                 favorite.PerformClick();
-                favoritesOnly.PerformClick();
-                Check(list.Items.Count == 1 &&
-                    ((string)Field(list.Items[0], "AppId")) == "620",
-                    "favorites-only Steam picker retains only favorited game");
-                favoritesOnly.PerformClick();
-                Check(list.Items.Count == 2, "favorites filter restores full installed library");
+                Check(count() == 1 && (string)Field(Property(pool[0], "Game"), "AppId") == "620",
+                    "favorites filter contains only explicitly starred games");
+                Check(Field(form, "workerProcess") == null && Field(form, "detectedGame") == null,
+                    "star and favorites filter do not scan or start a worker");
+                favorite.PerformClick();
+                Check(count() == 2, "favorites filter restores all installed games");
                 query.Text = "NOT_FOUND";
-                Check(list.Items.Count == 0 && !Control(dialog, "choose").Enabled, "Steam game picker has empty-search and safe-disabled selection");
+                Check(count() == 0 && Control(library, "empty").Visible && pool.Cast<Control>().All(t => !t.Visible),
+                    "empty result hides all previously interactive tiles");
                 query.Text = "620";
-                Check(list.Items.Count == 1 && Control(dialog, "choose").Enabled, "Steam game picker searches by Steam AppID");
-                query.Text = "";
-                Check(list.Items.Count == 2 && SingleRowsFit(dialog), "Steam picker restores searchable games with fitted actions");
-                Capture(dialog, "steam-library-en.png");
-                Array longLibrary = Array.CreateInstance(gameType, 24);
+                Check(count() == 1 && Control(field, "clear").Visible, "library finds by AppID and exposes Clear");
+                ((Button)Field(field, "clear")).PerformClick();
+                Check(count() == 2 && query.TextLength == 0, "one-click search reset restores all games");
+                query.Text = "chơi việt";
+                Check(count() == 1, "Unicode library search is case insensitive");
+                query.Text = "tro choi viet";
+                Check(count() == 1, "Vietnamese game names can be found without accents");
+                Key(form, Keys.Escape);
+                Check(count() == 2 && query.TextLength == 0, "Escape clears library search");
+                ((Button)Field(library, "changeView")).PerformClick();
+                Check((bool)Property(library, "ListMode"), "list view toggle works without changing game");
+                using (Form reopened = MainForm())
+                    Check((bool)Property(Field(reopened, "libraryView"), "ListMode"), "library mode persists across new windows");
+                ((Button)Field(library, "changeView")).PerformClick();
+                Check(!(bool)Property(library, "ListMode"), "grid view can be restored");
+                CaptureClient(form, "steam-library-en.png");
+                Array longLibrary = Array.CreateInstance(gameType, 240);
                 for (int i = 0; i < longLibrary.Length; i++)
                 {
                     object sample = Activator.CreateInstance(gameType, true);
-                    Set(sample, "Name", "Installed Sample Game " + (i + 1).ToString("00"));
-                    Set(sample, "AppId", (1000 + i).ToString());
+                    Set(sample, "Name", "Installed Sample Game " + (i + 1).ToString("000"));
+                    Set(sample, "AppId", i == longLibrary.Length - 1 ? "228980" : (1000 + i).ToString());
                     Set(sample, "Folder", Path.Combine(common, "Game " + i));
                     longLibrary.SetValue(sample, i);
                 }
-                Call(dialog, "Populate", longLibrary);
-                Check(list.Items.Count == 24, "Steam picker handles a large installed-game library");
-                Control libraryBar = Control(dialog, "libraryScroll");
-                Check(libraryBar.Visible && libraryBar.Width == 12, "large Steam library uses the themed scrollbar");
-                SetProperty(Field(dialog, "libraryScroll"), "Value", 4);
-                Check(list.TopIndex >= 4, "Steam library themed scrollbar navigates the list");
-                SetProperty(Field(dialog, "libraryScroll"), "Value", 0);
-                Capture(dialog, "steam-library-overflow-en.png");
-                Call(dialog, "Populate", typedGames);
-                ((Button)Field(dialog, "choose")).PerformClick();
-                Check(dialog.DialogResult == DialogResult.OK && !string.IsNullOrEmpty((string)Property(dialog, "SelectedPath")),
-                    "Steam game picker returns an explicit selected installation path");
+                form.ClientSize = new Size(1060, 716);
+                Call(library, "Populate", (object)longLibrary);
+                Check(count() == 239 && pool.Count <= 16, "large library virtualizes controls and excludes shared redistributables");
+                Control libraryBar = Control(library, "bar");
+                Check(libraryBar.Visible && libraryBar.Width >= 10 && !Control(library, "viewport").Bounds.IntersectsWith(libraryBar.Bounds),
+                    "overflowing library uses an unobstructed themed scrollbar");
+                SetProperty(libraryBar, "Value", 360);
+                Check((int)Property(pool[0], "Index") >= 4, "scrollbar rebinds viewport tiles");
+                Call(library, "FocusIndex", int.MaxValue);
+                Check(pool.Cast<Control>().Any(t => t.Visible && (int)Property(t, "Index") == 238),
+                    "keyboard navigation reaches the final library item");
+                Call(library, "FocusIndex", 0);
+                Check((int)Property(libraryBar, "Value") == 0, "keyboard navigation restores top of list");
+                form.Size = form.MinimumSize;
+                Call(library, "AllowResume", true);
+                Check(NoOverlap(Control(form, "libraryView"), "heading", "Search", "favorites", "changeView", "reload", "browse", "resume"),
+                    "minimum library layout with resume does not overlap the search field or actions");
+                Check(Inside(form, Control(library, "browse")) && Inside(form, Control(library, "resume")), "manual folder and resume remain visible");
+                CaptureClient(form, "steam-library-overflow-en.png");
+                Call(library, "Populate", (object)typedGames);
+                Check(!libraryBar.Visible && pool.Cast<Control>().Count(t => t.Visible) == 2, "filtering back down removes extra tiles and scrollbar");
+                Check(Control(form, "pathBox").Text.Length == 0 && Field(form, "workerProcess") == null, "library exploration does not auto-open a game");
+
+                // Verify real button and keyboard dispatch on an isolated view with no detection listener.
+                using (var host = new Form { ClientSize = new Size(976, 540) })
+                {
+                    var standalone = (Control)Activator.CreateInstance(library.GetType(), Members, null, new object[] { false }, null);
+                    standalone.Dock = DockStyle.Fill;
+                    host.Controls.Add(standalone);
+                    Prepare(host);
+                    Call(standalone, "Populate", (object)typedGames);
+                    object chosen = null;
+                    Action<object> recordChoice = item => chosen = item;
+                    var choose = standalone.GetType().GetEvent("GameChosen", Members);
+                    choose.GetAddMethod(true).Invoke(standalone, new object[] { recordChoice });
+                    ((Button)((IList)Field(standalone, "tiles"))[0]).PerformClick();
+                    Check(ReferenceEquals(chosen, found.First(x => (string)Field(x, "AppId") == "620")), "cover click returns the exact installed game");
+                    chosen = null;
+                    var input = Control(Field(standalone, "Search"), "Input");
+                    input.Text = "900";
+                    Call(input, "OnKeyDown", new KeyEventArgs(Keys.Enter));
+                    Check(chosen != null && (string)Field(chosen, "AppId") == "900", "Enter opens a unique search result");
+                }
             }
         }
         finally
         {
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
-            AppDomain.CurrentDomain.SetData("UmiAchievementClaimer.TestLibraryPath", null);
+            AppDomain.CurrentDomain.SetData("UmiAchievementClaimer.TestLibraryPath", Path.Combine(sandboxPath, "library.txt"));
         }
     }
 
@@ -416,8 +501,36 @@ internal static class UiRegression
                     Control(insights, "summary").Text.Contains("2/2") == false &&
                     Control(insights, "summary").Text.Contains("1/2"),
                     "Dashboard summarizes local achievement progress without inventing game counts");
-                Capture(insights, "insights-dashboard-en.png");
+                CaptureClient(insights, "insights-dashboard-en.png");
+                Check(FitsButtons(insights) && Property(insights, "SelectedId").ToString() == "620", "timeline and export target selected game");
+                insights.Size = insights.MinimumSize;
+                Check(Inside(insights, Control(insights, "history")) && Control(insights, "history").Height >= ((ListBox)Field(insights, "history")).ItemHeight &&
+                    Inside(insights, Control(insights, "clearPending")) && FitsButtons(insights), "minimum dashboard with pending note preserves the history and all actions");
                 Check(SingleRowsFit(insights), "Insights dashboard action row fits its window");
+            }
+            object other = history.GetMethod("Create", BindingFlags.NonPublic | BindingFlags.Static)
+                .Invoke(null, new object[] { "1200", "Game thứ hai", initial });
+            history.GetMethod("Save", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { other });
+            using (Form insights = (Form)Activator.CreateInstance(application.GetType("UmiAchievementClaimer.InsightsDialog"),
+                Members, null, new object[] { "620", updated, false }, null))
+            {
+                Prepare(insights);
+                Check((string)Property(insights, "SelectedId") == "620" && Control(insights, "rescan").Enabled,
+                    "dashboard opens on the active game even if its history is older");
+                CaptureClient(insights, "insights-vi.png");
+                var rows = (ListBox)Field(insights, "history");
+                rows.SelectedIndex = 1 - rows.SelectedIndex;
+                Check((string)Property(insights, "SelectedId") == "1200" && !Control(insights, "rescan").Enabled &&
+                    Control(insights, "export").Enabled && Control(insights, "timeline").Enabled, "changing the selected history redirects export and prevents rescanning the wrong game");
+                Check(!Control(insights, "recovery").Text.Contains("RECOVERY") && rows.Items[rows.SelectedIndex].ToString().Contains("Lần đầu quét"),
+                    "Vietnamese history and recovery content stays localized");
+            }
+            using (Form homeInsights = (Form)Activator.CreateInstance(application.GetType("UmiAchievementClaimer.InsightsDialog"),
+                Members, null, new object[] { null, null, false }, null))
+            {
+                Prepare(homeInsights);
+                Check(!Control(homeInsights, "recoveryPanel").Visible && !Control(homeInsights, "rescan").Enabled && Control(homeInsights, "export").Enabled,
+                    "history export works from home, empty recovery panel collapses");
             }
             history.GetMethod("ClearPending", BindingFlags.NonPublic | BindingFlags.Static)
                 .Invoke(null, new object[] { "620" });
@@ -427,9 +540,189 @@ internal static class UiRegression
         }
         finally
         {
-            AppDomain.CurrentDomain.SetData("UmiAchievementClaimer.TestHistoryPath", null);
+            AppDomain.CurrentDomain.SetData("UmiAchievementClaimer.TestHistoryPath", sandboxPath);
             try { Directory.Delete(sandbox, true); } catch { }
         }
+    }
+
+    private static void CheckSecondaryDialogs(Form parent, object[] items, object game)
+    {
+        bool language = true;
+        using (Form settings = (Form)Activator.CreateInstance(application.GetType("UmiAchievementClaimer.SettingsDialog"),
+            Members, null, new object[] { true, new Action<bool>(value => language = value) }, null))
+        {
+            Prepare(settings);
+            CheckWindowTheme(settings, "settings dialog");
+            Check(FitsButtons(settings) && SingleRowsFit(settings), "English settings controls fit");
+            ((Button)Field(settings, "vietnameseButton")).PerformClick();
+            Check(!language && !(bool)Property(settings, "English") && Control(settings, "updateButton").Text.Contains("Kiểm tra"),
+                "settings language also updates the updater entry point");
+            Check(FitsButtons(settings), "Vietnamese settings controls fit");
+            CaptureClient(settings, "settings-dialog.png");
+            var choices = ((IEnumerable)Field(settings, "choices")).Cast<Button>().ToArray();
+            Color original = parent.BackColor;
+            choices[2].PerformClick();
+            Check(parent.BackColor != original && settings.BackColor == parent.BackColor, "Arcade preview switches live in both windows");
+            choices[0].PerformClick();
+            Check(parent.BackColor == original, "Steam Midnight restores all surfaces");
+            ((Button)Field(settings, "englishButton")).PerformClick();
+            Check(language && (bool)Property(settings, "English"), "English can be restored explicitly");
+        }
+        foreach (bool en in new[] { false, true })
+        {
+            using (Form updater = (Form)Activator.CreateInstance(application.GetType("UmiAchievementClaimer.AppUpdateDialog"),
+                Members, null, new object[] { en, false }, null))
+            {
+                Prepare(updater);
+                CheckWindowTheme(updater, "updater");
+                Check(Inside(updater, Control(updater, "check")) && Control(updater, "check").Enabled &&
+                    Inside(updater, Control(updater, "releasePage")) && !Control(updater, "install").Visible,
+                    "updater exposes retry and release page even before a result");
+                var release = New("AppRelease");
+                Set(release, "Version", new Version(1, 0, 0)); Set(release, "Tag", "v1.0.0");
+                Call(updater, "DisplayRelease", release);
+                Check(Control(updater, "status").Text.Contains(en ? "ahead" : "mới hơn") && !Control(updater, "install").Enabled,
+                    "older public builds never offer a downgrade");
+                Set(release, "Version", application.GetName().Version); Set(release, "Tag", "v" + application.GetName().Version.ToString(3));
+                Call(updater, "DisplayRelease", release);
+                Check(Control(updater, "status").Text.Contains(en ? "up to date" : "Bạn đang dùng"), "current version reported accurately");
+                Set(release, "Version", new Version(99, 1, 0)); Set(release, "Tag", "v99.1.0");
+                Set(release, "DownloadUrl", "https://example.invalid/fixture.exe");
+                Call(updater, "DisplayRelease", release);
+                Check(!Control(updater, "install").Enabled && !Control(updater, "install").Visible, "newer release without checksum cannot be installed");
+                Set(release, "ExpectedSha256", new string('a', 64));
+                Call(updater, "DisplayRelease", release);
+                Check(Control(updater, "install").Enabled && Inside(updater, Control(updater, "install")) &&
+                    updater.AcceptButton == updater.CancelButton && FitsButtons(updater) && SingleRowsFit(updater),
+                    "newer release with checksum exposes the entire action row, default Close");
+                CaptureClient(updater, en ? "updater-en.png" : "updater-vi.png");
+                Call(updater, "DisplayRelease", new object[] { null });
+                Check(!Control(updater, "install").Enabled && Control(updater, "check").Enabled, "empty result restores retry");
+            }
+        }
+        var many = Enumerable.Range(0, 16).Select(i => Item("FIXTURE_" + i, "Synthetic selection " + i, "Sample", false)).ToArray();
+        using (Form confirmation = (Form)Activator.CreateInstance(application.GetType("UmiAchievementClaimer.ClaimConfirmationDialog"),
+            new object[] { game, Typed(many), 45, 5, false }))
+        {
+            Prepare(confirmation);
+            ListBox review = (ListBox)Field(confirmation, "review");
+            Check(review.Items.Count == 16 && Control(confirmation, "scroll").Visible, "long confirmation has scrollable review with complete list");
+            SetProperty(Field(confirmation, "scroll"), "Value", 7);
+            Check(review.TopIndex == 7 && confirmation.AcceptButton.DialogResult == DialogResult.Cancel,
+                "confirmation scrollbar navigates without accepting");
+            CaptureClient(confirmation, "confirmation-long-vi.png");
+        }
+        bool rejected = false;
+        try
+        {
+            using (var bad = (Form)Activator.CreateInstance(application.GetType("UmiAchievementClaimer.ClaimConfirmationDialog"),
+                new object[] { game, Typed(new[] { items[3] }), items.Length, 0, false })) { }
+        }
+        catch (TargetInvocationException e) { rejected = e.InnerException is ArgumentException; }
+        Check(rejected, "confirmation rejects an unlocked item even if passed programmatically");
+        Type art = application.GetType("UmiAchievementClaimer.SteamArtwork");
+        MethodInfo resolve = art.GetMethod("ResolveIcon", BindingFlags.NonPublic | BindingFlags.Static);
+        Check(((string)resolve.Invoke(null, new object[] { "620", "WAKE_UP_BW.jpg" })).EndsWith("/620/WAKE_UP_BW.jpg"),
+            "bare achievement filenames resolve to the current game's Steam CDN path");
+        foreach (string blocked in new[] { "../other.png", "http://example.invalid/a.png", "//example.invalid/abc.png", "x?.jpg", "a.exe" })
+            Check(resolve.Invoke(null, new object[] { "620", blocked }) == null, "reject invalid icon source " + blocked);
+    }
+
+    private static void CaptureVietnameseWorkspace()
+    {
+        using (Form form = MainForm())
+        {
+            Prepare(form);
+            form.ClientSize = new Size(1060, 716);
+            Call(form, "SetLanguage", false);
+            object game = New("DetectedGame");
+            Set(game, "Name", "Hành trình trên đảo");
+            Set(game, "AppId", "10001");
+            Set(game, "Architecture", "x64");
+            Set(game, "RootDirectory", sandboxPath);
+            Set(form, "detectedGame", game);
+            Control(form, "pathBox").Text = sandboxPath;
+            Call(form, "SetInformation", game);
+            Call(form, "ShowLibrary", false);
+            object[] rows = {
+                Item("BEACH", "Lần đầu cập bến", "Đặt chân lên bãi biển phía đông.", true),
+                Item("FIRE", "Ánh lửa đầu tiên", "Nhóm lửa trước khi mặt trời lặn.", true),
+                Item("SCOUT", "Người mở đường", "Tìm đủ ba lối vào khu rừng phía bắc.", false),
+                Item("SHELTER", "Chốn về", "Dựng lều và nghỉ qua đêm trên đảo.", true),
+                Item("RAFT", "Vượt sóng", "Đóng bè và chèo qua vịnh đá.", false),
+                Item("MAP", "Nhà thám hiểm", "Đánh dấu năm địa điểm mới trên bản đồ.", false),
+                Item("PEARL", "Kho báu dưới biển", "Tìm một viên ngọc trai trong rạn san hô.", false),
+                Item("LIGHT", "Ngọn hải đăng", "Thắp sáng ngọn đèn trên đỉnh đồi.", false),
+                Item("STORM", "Mắt bão", "Tìm nơi trú ẩn khi bão đến.", false),
+                Item("HARBOR", "Bến cảng mới", "Xây cầu tàu đầu tiên.", false)
+            };
+            double[] percents = { 95.1, 72.4, 45.6, 52, 32.1, 19.7, 4.6, 3.1, 1.8, 1.2 };
+            for (int i = 0; i < rows.Length; i++) Set(rows[i], "GlobalPercent", percents[i]);
+            var table = (DataGridView)Field(form, "achievementList");
+            Call(table, "ReplaceItems", (object)Typed(rows));
+            Call(form, "SetBusy", false);
+            Call(form, "UpdateStatus", "complete");
+            table.Rows[2].Cells[0].Value = true;
+            table.Rows[5].Cells[0].Value = true;
+            Check(Checked(table).Length == 2 && FitsButtons(form), "Vietnamese sample with active selection fits");
+            CaptureClient(form, "workspace-vi.png");
+            Call(form, "SetLanguage", true);
+        }
+    }
+
+    private static void CheckBatchAndLayout(Form form, DataGridView table, object[] items)
+    {
+        object[] many = Enumerable.Range(0, 1200).Select(i => Item("SAMPLE_" + i, "Fixture " + i, "Large list", i % 5 == 0)).ToArray();
+        Array batch = Typed(many);
+        var watch = Stopwatch.StartNew();
+        Call(table, "ReplaceItems", (object)batch);
+        watch.Stop();
+        Console.WriteLine("BATCH_MS " + watch.ElapsedMilliseconds);
+        Check(table.Rows.Count == 1200 && (int)Property(table, "UnlockedCount") == 240 && Checked(table).Length == 0,
+            "one complete batch resets prior checks and counts unlocked rows");
+        Check((int)Property(table, "VisibleLockedCount") == 960 && !Control(form, "claimButton").Enabled, "no automatic selection on a large list");
+        Call(table, "OnMouseWheel", new HandledMouseEventArgs(MouseButtons.None, 0, 30, 30, -120));
+        Check(table.FirstDisplayedScrollingRowIndex > 0 && (int)Property(Field(form, "achievementScrollBar"), "Value") == table.FirstDisplayedScrollingRowIndex,
+            "one wheel event keeps the grid and themed thumb synchronized");
+        SetProperty(Field(form, "achievementScrollBar"), "Value", 0);
+        var mouse = new DataGridViewCellMouseEventArgs(0, 1, 4, 4, new MouseEventArgs(MouseButtons.Left, 1, 4, 4, 0));
+        Call(table, "OnCellMouseClick", mouse);
+        Check(Checked(table).Length == 1 && ReferenceEquals(Checked(table)[0], many[1]), "clicking first cell outside the small check glyph toggles its row");
+        Call(table, "OnCellMouseClick", mouse);
+        Check(Checked(table).Length == 0, "second click unchecks the row");
+        ((Button)Field(form, "selectionMenuButton")).PerformClick();
+        var selectMenu = (ContextMenuStrip)Field(form, "selectionMenu");
+        selectMenu.Items[0].PerformClick(); selectMenu.Close();
+        Check(Checked(table).Length == 960 && Checked(table).All(i => !(bool)Field(i, "Achieved")), "bulk selection excludes all unlocked rows");
+        foreach (bool en in new[] { true, false })
+        {
+            Call(form, "SetLanguage", en);
+            foreach (Size size in new[] { new Size(844,531), new Size(960,600), new Size(1060,716), new Size(1220,840), new Size(1366,768) })
+            {
+                form.ClientSize = size;
+                form.PerformLayout();
+                Application.DoEvents();
+                int visible = (int)Call(table, "VisibleRows");
+                Console.WriteLine("VIEW " + size + " rows=" + visible);
+                Check(visible >= (size.Height >= 716 ? 8 : 4) && table.Height % table.RowTemplate.Height == 0,
+                    "compact viewport shows whole rows at " + size);
+                Control toolbar = Control(form, "toolbar");
+                Control[] buttons = toolbar.Controls.Cast<Control>().Where(c => c.Visible).ToArray();
+                Check(buttons.All(FitsParent) && buttons.All(a => buttons.All(b => a == b || !a.Bounds.IntersectsWith(b.Bounds))) &&
+                    FitsButtons(form), "toolbar, selection and footer fit " + (en ? "EN " : "VI ") + size);
+                Check(NoOverlap(form, "libraryButton", "detailsButton", "scanButton", "gameValue", "gameMeta", "progressLabel", "percentLabel"),
+                    "game summary actions aligned " + size);
+            }
+        }
+        Set(form, "updateAvailable", true);
+        form.Size = form.MinimumSize;
+        form.PerformLayout();
+        Check(Inside(form, Control(form, "updateButton")) && NoOverlap(form, "brandLogo", "titleLabel", "versionLabel",
+            "steamStatusLabel", "settingsButton", "insightsButton", "languageToggleButton", "updateButton"),
+            "update badge cannot obscure the title or other actions at minimum size");
+        Set(form, "updateAvailable", false);
+        Call(form, "SetLanguage", true);
+        Call(table, "ReplaceItems", (object)Typed(items));
     }
 
     [STAThread]
@@ -443,14 +736,31 @@ internal static class UiRegression
             Directory.CreateDirectory(output);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (Form form = (Form)New("ClaimerForm"))
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+            sandboxPath = Path.Combine(Path.GetTempPath(), "UmiUiTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(sandboxPath);
+            AppDomain.CurrentDomain.SetData("UmiAchievementClaimer.TestPreferences", sandboxPath);
+            AppDomain.CurrentDomain.SetData("UmiAchievementClaimer.TestHistoryPath", sandboxPath);
+            AppDomain.CurrentDomain.SetData("UmiAchievementClaimer.TestLibraryPath", Path.Combine(sandboxPath, "library.txt"));
+            using (Form form = MainForm())
             {
                 Prepare(form);
                 CheckWindowTheme(form, "main window");
+                Check(!(bool)Property(form, "English") && Control(form, "languageToggleButton").Text == "EN", "fresh profile defaults to Vietnamese");
+                Check(Control(form, "libraryView").Visible && !Control(form, "workspace").Visible, "home gives the library the entire workspace");
+                Check(Field(form, "workerProcess") == null && !(bool)Field(form, "busy"), "first launch does not scan any selected game");
+                Check(!Control(form, "technicalPanel").Visible && !Control(form, "logViewport").Visible && !Control(form, "updateButton").Visible,
+                    "log, technical panel and update badge stay out of the way at launch");
+                Check(Control(Field(form, "libraryView"), "empty").Text.Contains("Chưa tìm"), "empty library offers the manual-folder route");
+                Check(FitsButtons(form), "all Vietnamese home controls fit");
+                ((Button)Field(form, "languageToggleButton")).PerformClick();
+                using (Form reopened = MainForm())
+                    Check((bool)Property(reopened, "English"), "language preference survives a new window");
+                string versionText = "v" + application.GetName().Version.ToString(3);
                 // Reproduce the first log click before any theme switch (the original defect).
                 ((Button)Field(form, "logToggleButton")).PerformClick();
                 Check(Control(form, "logBox").Visible &&
-                    Control(form, "logBox").ForeColor.ToArgb() == Color.FromArgb(235, 241, 250).ToArgb(),
+                    Control(form, "logBox").ForeColor.ToArgb() == Color.FromArgb(239, 242, 252).ToArgb(),
                     "first log click before any theme change draws readable log text");
                 Check(!Control(form, "progress").Visible &&
                     Control(form, "progress") is Panel &&
@@ -469,13 +779,13 @@ internal static class UiRegression
                     copyLog.FlatAppearance.MouseDownBackColor.ToArgb() == copyLog.BackColor.ToArgb(),
                     "Activity log actions never paint persistent filled hover pills");
                 Check(logToggle.Width <= 180, "log toggle has a compact unobtrusive click target");
-                Check(form.Text.Contains("v1.12.0"), "window caption includes the current assembly version");
+                Check(form.Text.Contains(versionText), "window caption includes the current assembly version");
                 Control version = Control(form, "versionLabel");
-                Check(version.Text == "v1.12.0" && version.Visible &&
-                    version.Parent == Control(form, "versionHost") &&
+                Check(version.Text == versionText && version.Visible &&
+                    version.Parent == Control(form, "headerPanel") &&
                     version.Bottom <= version.Parent.ClientSize.Height &&
                     version.Right <= version.Parent.ClientSize.Width,
-                    "current assembly version is fully visible in the upper-right Settings corner");
+                    "current assembly version is fully visible in the header");
                 Control progressProbe = Control(form, "progress");
                 Console.WriteLine("FOOTER_GEOMETRY " +
                     "progressVisible=" + progressProbe.Visible +
@@ -496,15 +806,10 @@ internal static class UiRegression
                 Capture(form, "log-first-open-en.png");
                 Size normalSize = form.Size;
                 form.Size = form.MinimumSize;
-                form.PerformLayout();
-                Application.DoEvents();
-                Control guidance = Control(form, "emptyLabel");
-                int textWidth = Math.Max(1, guidance.ClientSize.Width - guidance.Padding.Horizontal);
-                int textHeight = TextRenderer.MeasureText(guidance.Text, guidance.Font,
-                    new Size(textWidth, 500), TextFormatFlags.WordBreak).Height;
-                Check(guidance.Visible && guidance.Padding.Vertical <= 8 &&
-                    guidance.ClientSize.Height - guidance.Padding.Vertical >= textHeight,
-                    "minimum window with Activity log open retains both first-run guidance lines");
+                Control guidance = Control(Field(form, "libraryView"), "empty");
+                Check(Inside(form, guidance) && guidance.Height >= 2 * guidance.Font.Height && guidance.Text.Contains("folder"),
+                    "minimum window with log open keeps both first-run guidance lines");
+                Check(FitsButtons(form), "minimum library actions are not clipped");
                 Capture(form, "log-minimum-first-run-en.png");
                 form.WindowState = FormWindowState.Minimized;
                 Application.DoEvents();
@@ -544,22 +849,25 @@ internal static class UiRegression
                 Button[] filters = (Button[])Field(form, "filterButtons");
                 Check(!Control(form, "claimButton").Enabled && Checked(grid).Length == 0, "initial Claim disabled and nothing selected");
                 Check(Control(form, "libraryButton").Enabled && !Control(form, "scanButton").Enabled, "discoverable Steam library action and disabled empty-path scan");
+                Call(form, "ShowLibrary", false);
                 Check(Control(form, "informationCard").Top < Control(form, "achievementCard").Top,
                     "game summary sits above full-width achievement workspace");
                 Check(Control(form, "informationCard").Width == Control(form, "achievementCard").Width,
                     "game summary and workspace are aligned at full width");
-                Check(!Control(form, "searchPlaceholderLabel").Visible && search.Text.Length == 0 &&
-                    search.AccessibleName.Contains("Search"),
-                    "native search cue replaces clipped overlay and retains accessible label");
-                Check(Control(form, "safeModeLabel").Height >= 14, "safety caption remains legible");
-                Check(Control(form, "appIdValue").Height >= 18 && Control(form, "architectureValue").Height >= 18,
-                    "Steam game metadata values have enough vertical space");
+                Check(search.TextLength == 0 && search.AccessibleName.Contains("Find") && Control(Field(form, "search"), "hint").Visible,
+                    "search cue and accessible label are localized even before a scan");
+                Check(Control(form, "confirmationHintLabel").Height >= 14, "selection guidance remains legible");
+                Check(Control(form, "gameMeta").Height >= 18, "summary leaves room for AppID and architecture");
                 Check(Control(form, "emptyLabel").Visible && Visible(grid) == 0 && !Control(form, "achievementList").Visible,
-                    "initial empty state is above the hidden native achievement grid");
-                Check(Control(form, "emptyLabel").Text.Contains("GET STARTED"),
-                    "first-run guidance explains how to begin");
+                    "empty workspace hides native grid");
+                Call(form, "UpdateStatus", "scanning");
+                Check(Control(form, "emptyLabel").Text.Contains("Reading"), "scan explains loading state");
+                Call(form, "UpdateStatus", "interrupted");
+                Check(Control(form, "emptyLabel").Text.Contains("stopped"), "interrupted list offers rescan");
+                Call(form, "UpdateStatus", "failed");
+                Check(Control(form, "emptyLabel").Text.Contains("load"), "failed scan points to log and rescan");
                 Call(form, "UpdateStatus", "empty-game");
-                Check(Control(form, "emptyLabel").Text.Contains("NO ACHIEVEMENTS AVAILABLE") &&
+                Check(Control(form, "emptyLabel").Text.Contains("no achievements") &&
                     !Control(form, "claimButton").Enabled &&
                     Control(form, "statusLabel").Text.Contains("No achievements"),
                     "game with zero achievements has a valid empty state and cannot Claim");
@@ -595,7 +903,18 @@ internal static class UiRegression
                     Item("LONG_NAME", "A deliberately long achievement title that must remain readable with ellipsis instead of overlapping the status", "Synthetic description with a long line to exercise clipping and full-description tooltips.", true)
                 };
                 foreach (object item in items) Call(grid, "AddItem", item);
+                Call(form, "UpdateStatus", "complete");
                 Call(form, "SetAchievementControlsEnabled", true); Call(form, "UpdateClaimButtonState");
+                Check(Control(form, "gameMeta").Text.Contains("123456") && Control(form,"gameMeta").Text.Contains("x64"), "summary displays selected game identity");
+                Check(FitsButtons(form), "English game actions remain readable at default size");
+                Set(items[0], "GlobalPercent", 12.0);
+                Set(items[1], "GlobalPercent", 1.3);
+                Set(items[2], "GlobalPercent", 91.7);
+                SetProperty(grid, "SortMode", 4);
+                Check(ReferenceEquals(table.Rows[0].Tag, items[1]) && (double)Field(table.Rows[5].Tag, "GlobalPercent") < 0, "rarest first puts unknown rarity last");
+                SetProperty(grid, "SortMode", 5);
+                Check(ReferenceEquals(table.Rows[0].Tag, items[2]) && (double)Field(table.Rows[5].Tag, "GlobalPercent") < 0, "common first puts unknown rarity last");
+                SetProperty(grid, "SortMode", 0);
                 Check(Checked(grid).Length == 0 && !Control(form, "claimButton").Enabled, "loaded rows are never automatically checked");
                 Check(Visible(grid) == 6 && Control(form, "achievementList").Visible &&
                     !Control(form, "emptyLabel").Visible,
@@ -618,17 +937,27 @@ internal static class UiRegression
                     "default order restored without losing achievements");
 
                 search.Text = "explorer"; Check(Visible(grid) == 1, "search by title ignores case");
-                Check(!Control(form, "searchPlaceholderLabel").Visible, "search placeholder hides when filled");
+                Check(!Control(Field(form, "search"), "hint").Visible, "search placeholder hides when filled");
                 search.Text = "COLLECTOR_100"; Check(Visible(grid) == 1, "search by API ID");
                 search.Text = "tiếng Việt"; Check(Visible(grid) == 1, "search by Unicode description");
+                search.Text = "buoc chan dau tien"; Check(Visible(grid) == 1, "plain Vietnamese query also matches accented titles and crossed d");
+                search.Text = "nhiem vu"; Check(Visible(grid) == 1, "plain Vietnamese query matches accented descriptions");
                 search.Text = "no-such-achievement";
                 Check(Visible(grid) == 0 && Control(form, "emptyLabel").Visible &&
                     !Control(form, "achievementList").Visible,
                     "zero-result search displays a readable empty state rather than an underlying grid");
+                Check(Control(form, "resetFilterButton").Visible, "zero-result search offers a filter reset");
+                ((Button)Field(form, "resetFilterButton")).PerformClick();
+                Check(search.TextLength == 0 && Visible(grid) == 6, "reset restores all achievements");
                 search.Text = ""; filters[1].PerformClick(); Check(Visible(grid) == 4, "Locked filter");
                 filters[2].PerformClick(); Check(Visible(grid) == 2, "Unlocked filter");
                 filters[0].PerformClick();
 
+                table.CurrentCell = table.Rows[3].Cells[2];
+                Call(grid, "ProcessDataGridViewKey", new KeyEventArgs(Keys.Space));
+                Check(Checked(grid).Length == 0 && table.Rows[3].Cells[0].ReadOnly, "Space and checkbox cannot select an unlocked achievement");
+                table.Rows[3].Cells[0].Value = true;
+                Check(!Convert.ToBoolean(table.Rows[3].Cells[0].Value) && Checked(grid).Length == 0, "unlocked item is also rejected by the value-change guard");
                 table.Rows[0].Cells[0].Value = true;
                 Check(Checked(grid).Length == 1 && Control(form, "claimButton").Enabled, "explicit checkbox enables Claim");
                 ((Button)Field(form, "selectionMenuButton")).PerformClick();
@@ -636,14 +965,26 @@ internal static class UiRegression
                 Check(menu.Items.Count == 3 && menu.Renderer != null, "selection menu exposes three themed actions");
                 ((Button)Field(form, "sortButton")).PerformClick();
                 ContextMenuStrip sortMenu = (ContextMenuStrip)Field(form, "sortMenu");
-                Check(sortMenu.Items.Count == 4 && sortMenu.Renderer != null,
-                    "sort menu provides four themed sorting modes");
+                Check(sortMenu.Items.Count == 6 && sortMenu.Renderer != null,
+                    "sort menu provides six themed sorting modes");
                 sortMenu.Close();
                 menu.Close();
                 search.Text = "Explorer";
                 Check(Checked(grid).Length == 1 && Control(form, "selectedCountLabel").Text.Contains("1 hidden"), "filter preserves and discloses hidden selections");
-                ((Button)Field(form, "selectAllButton")).PerformClick();
+                ((Button)Field(form, "selectionMenuButton")).PerformClick();
+                menu.Items[0].PerformClick();
+                menu.Close();
                 Check(Checked(grid).Length == 2, "Select visible keeps hidden selections");
+                filters[3].PerformClick();
+                Check(Visible(grid) == 2 && search.Text == "" && Control(form, "selectedCountLabel").Text == "2 selected",
+                    "Selected includes checks previously hidden by search");
+                table.CurrentCell = table.Rows[0].Cells[2];
+                Call(grid, "ProcessDataGridViewKey", new KeyEventArgs(Keys.Space));
+                Application.DoEvents();
+                Check(Checked(grid).Length == 1 && Visible(grid) == 1, "unchecking in Selected safely removes that row after edit");
+                Key(form, Keys.Escape);
+                Check(Visible(grid) == 6 && (int)Field(form, "currentFilter") == 0, "Escape restores All");
+                search.Text = "First";
                 ((Button)Field(form, "clearSelectionButton")).PerformClick();
                 Check(Checked(grid).Length == 0 && !Control(form, "claimButton").Enabled, "Clear all also clears hidden selections");
                 search.Text = "";
@@ -673,7 +1014,7 @@ internal static class UiRegression
                         Set(form, "workerProcess", fakeWorker);
                         Call(form, "SetBusy", true);
                         Check(Control(form, "cancelWorkerButton").Visible &&
-                            Control(form, "headerActions").Width >= 500,
+                            Inside(form, Control(form, "cancelWorkerButton")),
                             "running worker expands header actions so Cancel stays visible");
                         Call(form, "StopWorker", scenario == 0);
                         Call(form, "SetBusy", false);
@@ -697,13 +1038,33 @@ internal static class UiRegression
                     Check((int)Field(form, "lastVerifiedCount") == 3 &&
                         (int)Field(form, "lastAcceptedCount") == 1,
                         "claim verification report tracks verified and accepted results separately");
+                    Action<string> emit = line => Call(form, "WorkerOutput", null, outputCtor.Invoke(new object[] { line }));
+                    emit("DISCOVERED_COUNT=1"); emit(encoded);
+                    Check(!(bool)Call(form, "IsCompleteList", 0, null), "a truncated stream without a success marker cannot publish");
+                    emit("RESULT=LIST_SUCCESS");
+                    Check((bool)Call(form, "IsCompleteList", 0, null), "complete worker list can be published in one batch");
+                    Check(!(bool)Call(form, "IsCompleteList", 1, null) && !(bool)Call(form, "IsCompleteList", 0, "cancelled"),
+                        "failed and cancelled workers do not publish buffered rows");
+                    emit("DISCOVERED_COUNT=2");
+                    Check(!(bool)Call(form, "IsCompleteList", 0, null), "count mismatch rejects a partial list");
+                    emit(encoded);
+                    Check(!(bool)Call(form, "IsCompleteList", 0, null), "duplicate achievement IDs reject the list");
+                    ((IList)Field(form, "pendingRows")).Clear();
+                    Set(form, "workerReportedListSuccess", false);
+                    emit("DISCOVERED_COUNT=0");
+                    Check(!(bool)Call(form, "IsCompleteList", 0, null), "zero count without a valid empty-game marker is insufficient");
+                    emit("RESULT=LIST_EMPTY");
+                    Check((bool)Call(form, "IsCompleteList", 0, null), "explicit empty-game marker and zero count are accepted");
+                    emit("ACHIEVEMENT=0|9|bad|bad|bad");
+                    Check(!(bool)Call(form, "IsCompleteList", 0, null), "malformed result cannot be mistaken for a valid empty game");
+                    Check(Checked(grid).Length == 2 && Visible(grid) == 6, "receiving worker output never changes the visible selection before publication");
                     Application.DoEvents();
                 }
 
                 Call(form, "SetBusy", true);
                 Check(Control(form, "progress").Visible,
                     "progress indicator becomes visible only while a worker is busy");
-                string[] busyControls = { "preflightButton", "sortButton", "libraryButton", "browseButton", "pathBox", "languageToggleButton", "themeButton", "settingsButton", "searchBox", "achievementList", "selectAllButton", "selectLockedButton", "clearSelectionButton", "selectionMenuButton", "claimButton" };
+                string[] busyControls = { "preflightButton", "sortButton", "libraryButton", "browseButton", "pathBox", "languageToggleButton", "settingsButton", "searchBox", "achievementList", "clearSelectionButton", "selectionMenuButton", "claimButton" };
                 Check(busyControls.All(name => !Control(form, name).Enabled) && filters.All(button => !button.Enabled), "busy state locks game, language, filters and selection");
                 Call(form, "SetBusy", false);
                 Check(!Control(form, "progress").Visible,
@@ -716,14 +1077,14 @@ internal static class UiRegression
                 Check(SingleRowsFit(form), "all single-row layout children fit their parents");
                 Report("sort-control", Control(form, "sortButton"));
                 Check(Inside(form, Control(form, "sortButton")) &&
-                    Control(form, "sortButton").Text.Contains("Sort:"),
+                    Control(form, "sortButton").AccessibleName.Contains("Sort by"),
                     "achievement sorting button visible and labeled in main workspace");
                 Capture(form, "desktop-en.png");
                 File.Copy(Path.Combine(output, "desktop-en.png"), Path.Combine(output, "hero-repro.png"), true);
 
                 ((Button)Field(form, "logToggleButton")).PerformClick();
                 Check(Control(form, "logBox").Visible && (bool)Field(form, "logExpanded") &&
-                    Control(form, "logBox").ForeColor.ToArgb() == Color.FromArgb(235,241,250).ToArgb(),
+                    Control(form, "logBox").ForeColor.ToArgb() == Color.FromArgb(239,242,252).ToArgb(),
                     "first activity log expansion uses readable dark-mode foreground before theme changes");
                 Check(Control(form, "logBox").Text.Contains("synthetic rows injected"), "activity log retains operation text");
                 Check(Control(form, "logBox").Height >= (form.ClientSize.Height >= 800 ? 70 : 30)
@@ -735,7 +1096,7 @@ internal static class UiRegression
                 Check(!Control(form, "logBox").Visible && !(bool)Field(form, "logExpanded"), "activity log collapses");
 
                 language.PerformClick();
-                Check(Control(form, "claimButton").Text == "Claim đã chọn" && (string)table.Rows[0].Cells[3].Value == "Chưa mở", "Vietnamese controls and row status");
+                Check(Control(form, "claimButton").Text.Contains("Xem lại") && (string)table.Rows[0].Cells[3].Value == "Chưa mở", "Vietnamese controls and row status");
                 Check(Checked(grid).Length == 2, "language change preserves selection");
                 Set(game, "Name", "Trò chơi minh họa (dữ liệu giả lập) - Tên rất dài để kiểm tra hiển thị Unicode");
                 Call(form, "SetInformation", game);
@@ -750,10 +1111,17 @@ internal static class UiRegression
                 Check(SingleRowsFit(form), "minimum-size single-row layout children fit their parents");
                 Capture(form, "minimum-vi.png");
                 language.PerformClick();
-                Check(Control(form, "claimButton").Text == "Claim selected" && (string)table.Rows[0].Cells[3].Value == "Locked", "English controls and row status restored");
+                Check(Control(form, "claimButton").Text.Contains("Review") && (string)table.Rows[0].Cells[3].Value == "Locked", "English controls and row status restored");
+                Key(form, Keys.Control | Keys.L);
+                Check(Control(form, "libraryView").Visible && Control(Field(form, "libraryView"), "resume").Visible, "Ctrl+L keeps a resume route to the current game");
+                ((Button)Field(Field(form,"libraryView"),"resume")).PerformClick();
+                Check(!Control(form, "libraryView").Visible && Checked(grid).Length == 2, "returning from the library keeps pending selections");
+                Key(form, Keys.Control | Keys.F);
+                Check(search.Focused, "Ctrl+F focuses achievement search");
+                Check(FitsButtons(form), "minimum English workspace buttons fit");
 
                 Type confirmationType = application.GetType("UmiAchievementClaimer.ClaimConfirmationDialog");
-                using (Form confirmation = (Form)Activator.CreateInstance(confirmationType, new object[] { game, 2, items.Length, true }))
+                using (Form confirmation = (Form)Activator.CreateInstance(confirmationType, new object[] { game, Typed(Checked(grid)), items.Length, 1, true }))
                 {
                     Prepare(confirmation);
                     CheckWindowTheme(confirmation, "confirmation window");
@@ -761,6 +1129,9 @@ internal static class UiRegression
                     Check(confirmation.DialogResult != DialogResult.OK, "opening confirmation does not accept a claim");
                     Check(confirmation.AcceptButton.DialogResult == DialogResult.Cancel, "default action has Cancel result");
                     Check(SingleRowsFit(confirmation), "confirmation action buttons fit their layout row");
+                    Check(((ListBox)Field(confirmation, "review")).Items.Cast<object>().SequenceEqual(Checked(grid)), "review shows exactly the selected rows");
+                    Check(Descendants(confirmation).Any(c => c.Text.Contains("1 hidden")), "review states how many selections were hidden");
+                    Check(FitsButtons(confirmation), "confirm and cancel labels fit");
                     Capture(confirmation, "confirmation-en.png");
                     using (Form inspect = (Form)Activator.CreateInstance(application.GetType("UmiAchievementClaimer.AchievementInspector"),
                         BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance, null,
@@ -775,19 +1146,8 @@ internal static class UiRegression
                     Check(confirmation.DialogResult == DialogResult.Cancel, "default action cancels confirmation");
                 }
 
-                using (Form settingsDialog = (Form)New("SettingsDialog"))
-                {
-                    Prepare(settingsDialog);
-                    CheckWindowTheme(settingsDialog, "settings dialog");
-                    Check(SingleRowsFit(settingsDialog), "settings controls fit their layout row");
-                    Button dialogLanguage = (Button)Field(settingsDialog, "languageButton");
-                    dialogLanguage.PerformClick();
-                    Check(!(bool)Property(settingsDialog, "English"), "settings language toggle switches to Vietnamese");
-                    dialogLanguage.PerformClick();
-                    Check((bool)Property(settingsDialog, "English"), "settings language toggle switches back to English");
-                    Capture(settingsDialog, "settings-dialog.png");
-                }
-
+                CheckSecondaryDialogs(form, items, game);
+                CheckBatchAndLayout(form, table, items);
                 form.ClientSize = new Size(1220, 840);
                 var fonts = Descendants(form).Select(control => new { Control = control, Font = control.Font }).ToArray();
                 form.AutoScaleMode = AutoScaleMode.None;
@@ -799,6 +1159,7 @@ internal static class UiRegression
                 Check(Inside(form, Control(form, "claimButton")), "150-percent geometry and font simulation keeps Claim visible");
                 Check(Field(form, "workerProcess") == null && Field(form, "selectedAchievementFile") == null, "no worker or temporary selection remains");
             }
+            CaptureVietnameseWorkspace();
             CheckInsightsAndHistory();
             CheckSteamLibrary();
             CheckArtworkFixture();
@@ -811,6 +1172,10 @@ internal static class UiRegression
         {
             Console.WriteLine("FATAL " + error);
             return 2;
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(sandboxPath) && Directory.Exists(sandboxPath)) Directory.Delete(sandboxPath, true);
         }
     }
 }

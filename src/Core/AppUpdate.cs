@@ -69,6 +69,8 @@ namespace UmiAchievementClaimer
                 Notes = GetString(release, "body") ?? string.Empty
             };
 
+            if (!result.IsNewerThanCurrent) return result;
+
             object assetsValue;
             if (!release.TryGetValue("assets", out assetsValue))
                 return result;
@@ -112,7 +114,7 @@ namespace UmiAchievementClaimer
                 throw new InvalidOperationException("The official release does not contain a newer executable asset.");
             if (string.IsNullOrEmpty(release.ExpectedSha256))
                 throw new InvalidOperationException("The release is missing its published SHA-256 checksum.");
-            string staged = Path.Combine(Path.GetTempPath(), "UmiAchievementClaimer-update-" + release.Tag + ".exe");
+            string staged = Path.Combine(Path.GetTempPath(), "UmiAchievementClaimer-update-" + Guid.NewGuid().ToString("N") + ".exe");
             await Task.Run(() => DownloadFile(release.DownloadUrl, staged));
             string actual = Sha256(staged);
             if (!string.Equals(actual, release.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
@@ -261,7 +263,7 @@ namespace UmiAchievementClaimer
             {
                 string[] parts = line.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length >= 2 && string.Equals(Path.GetFileName(parts[1].TrimStart('*')), assetName, StringComparison.OrdinalIgnoreCase)
-                    && parts[0].Length == 64)
+                    && System.Text.RegularExpressions.Regex.IsMatch(parts[0], @"\A[0-9a-fA-F]{64}\z"))
                     return parts[0];
             }
             return null;

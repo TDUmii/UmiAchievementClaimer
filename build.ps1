@@ -1,9 +1,10 @@
+param([switch]$Preview)
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $sourceDirectory = Join-Path $projectRoot 'src'
 $buildDirectory = Join-Path $projectRoot 'build'
-$distributionDirectory = Join-Path $projectRoot 'dist'
+$distributionDirectory = if ($Preview) { Join-Path $buildDirectory 'preview' } else { Join-Path $projectRoot 'dist' }
 $assetDirectory = Join-Path $projectRoot 'assets'
 
 $workerSource = Join-Path $sourceDirectory 'Worker\UniversalAchievementWorker.cs'
@@ -72,7 +73,7 @@ if ($LASTEXITCODE -ne 0) { throw "Application compilation failed with exit code 
 # Keep one canonical EXE under dist; do not duplicate an outdated executable
 # in the repository root and never overwrite a running application.
 $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $application
-$checksumPath = Join-Path $projectRoot 'SHA256SUMS.txt'
-[IO.File]::WriteAllText($checksumPath, $hash.Hash + '  dist/UmiAchievementClaimer.exe' + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+$checksumPath = if ($Preview) { Join-Path $distributionDirectory 'SHA256SUMS.txt' } else { Join-Path $projectRoot 'SHA256SUMS.txt' }
+[IO.File]::WriteAllText($checksumPath, $hash.Hash + $(if ($Preview) { '  UmiAchievementClaimer.exe' } else { '  dist/UmiAchievementClaimer.exe' }) + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 Write-Host "Build complete: $application"
 Write-Host "SHA-256: $($hash.Hash)"

@@ -46,7 +46,7 @@ namespace UmiAchievementClaimer
                         "https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v0002/?gameid=" + appId);
                     request.Timeout = 9000;
                     request.ReadWriteTimeout = 9000;
-                    request.UserAgent = "UmiAchievementClaimer/1.11";
+                    request.UserAgent = "UmiAchievementClaimer/" + typeof(SteamRarity).Assembly.GetName().Version.ToString(3);
                     using (WebResponse response = request.GetResponse())
                     using (StreamReader reader = new StreamReader(response.GetResponseStream()))
                     {

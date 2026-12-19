@@ -1,3 +1,14 @@
+# 1.13.0 preview
+
+- Open directly on the Steam library with cached cover artwork, favorite stars, recent ordering, grid/list switching and manual folder selection.
+- Use a 1060 × 716 default client with eight full achievement rows at 96 DPI. Technical data and the activity log expand on demand.
+- Search Vietnamese names with or without accents. Review hidden selections with the Selected filter. Keep unlocked entries read-only and sort by global rarity in either direction.
+- Review the exact names and API IDs in a scrollable confirmation. Ignore incomplete or malformed scan results.
+- Support current Steam Community icon filenames for both states. Keep the built-in fallback when artwork is missing.
+- Remember Vietnamese/English and library mode. Show palette previews, local history in local time and CSV export for the selected game.
+- Restore Check again, keep install unavailable for older or incomplete releases, and let the user retry after cancelling a verified download.
+- Isolate local preview builds and packages with `-Preview`. See [preview QA](QA_V1_13_0_UI.md).
+
 # v1.12.0
 
 - Added a verified in-app updater that checks the official GitHub release, downloads only the release executable, validates SHA256SUMS.release.txt, and replaces the portable executable after explicit restart approval.

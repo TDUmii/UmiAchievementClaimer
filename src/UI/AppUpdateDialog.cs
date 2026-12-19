@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -9,148 +10,175 @@ namespace UmiAchievementClaimer
     {
         private readonly bool english;
         private readonly Label status = new Label();
-        private readonly Button check = new UmiButton();
-        private readonly Button install = new UmiButton();
-        private readonly Button releasePage = new UmiButton();
-        private readonly Button close = new UmiButton();
+        private readonly UmiButton check = new UmiButton { IconKind = Glyph.Refresh };
+        private readonly UmiButton install = new UmiButton { IconKind = Glyph.Download };
+        private readonly UmiButton releasePage = new UmiButton();
+        private readonly UmiButton close = new UmiButton();
+        private readonly ToolTip tips = new ToolTip();
         private AppRelease release;
+        private bool downloading;
 
-        internal AppUpdateDialog(bool english)
+        internal AppUpdateDialog(bool english) : this(english, true) { }
+        internal AppUpdateDialog(bool english, bool checkOnOpen)
         {
             this.english = english;
-            Text = english ? "Umi updates" : "Cập nhật Umi";
+            Text = L("Cập nhật Umi", "Umi updates");
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            ShowInTaskbar = false;
-            ShowIcon = false;
+            MaximizeBox = MinimizeBox = ShowInTaskbar = ShowIcon = false;
+            AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(520, 294);
-            Padding = new Padding(24);
+            ClientSize = new Size(516, 260);
+            Padding = new Padding(22, 18, 22, 19);
             BackColor = UiTheme.Canvas;
             ForeColor = UiTheme.Text;
-            Font = UiTheme.Font(10F);
+            Font = UiTheme.Font(9.5F);
 
-            TableLayoutPanel root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
-
-            Label heading = new Label { Dock = DockStyle.Fill, Font = UiTheme.DisplayFont(18F, FontStyle.Bold) };
-            heading.Text = english ? "Keep Umi current" : "Giữ Umi luôn mới";
-            root.Controls.Add(heading, 0, 0);
-            Label current = new Label { Dock = DockStyle.Fill, ForeColor = UiTheme.MutedText };
-            current.Text = (english ? "Installed version  " : "Phiên bản đang dùng  ") + AppUpdate.CurrentVersionText();
-            root.Controls.Add(current, 0, 1);
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 39));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            root.Controls.Add(new Label { Dock = DockStyle.Fill, Text = Text, Font = UiTheme.DisplayFont(18F, FontStyle.Bold) }, 0, 0);
+            root.Controls.Add(new Label { Dock = DockStyle.Fill, ForeColor = UiTheme.MutedText,
+                Text = L("Đang dùng  ", "Installed  ") + AppUpdate.CurrentVersionText() + "     ·     Windows x64" }, 0, 1);
             status.Dock = DockStyle.Fill;
-            status.ForeColor = UiTheme.MutedText;
-            status.Text = english ? "Checking the official GitHub release..." : "Đang kiểm tra bản phát hành GitHub chính thức...";
+            status.BackColor = UiTheme.Surface;
+            status.TextAlign = ContentAlignment.MiddleLeft;
+            status.Margin = Padding.Empty;
+            status.Padding = new Padding(14, 4, 14, 4);
+            status.UseMnemonic = false;
+            status.AccessibleRole = AccessibleRole.StatusBar;
             root.Controls.Add(status, 0, 2);
-
-            TableLayoutPanel actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Margin = new Padding(0, 4, 0, 0) };
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 154F));
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 154F));
-            foreach (Button button in new[] { check, releasePage, install })
+            var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
+            actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            foreach (var w in new[] { 128, 80, 174 }) actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, w));
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            int index = 0;
+            foreach (var button in new[] { check, releasePage, install, close })
             {
                 button.Dock = DockStyle.Fill;
-                button.Margin = new Padding(0, 0, 8, 0);
+                button.Margin = new Padding(0, 0, button == close ? 0 : 7, 0);
+                actions.Controls.Add(button, index++, 0);
             }
-            UiTheme.StyleButton(check, UmiButtonStyle.Secondary);
-            UiTheme.StyleButton(releasePage, UmiButtonStyle.Ghost);
-            UiTheme.StyleButton(install, UmiButtonStyle.Primary);
-            check.Text = english ? "Check again" : "Kiểm tra lại";
-            releasePage.Text = english ? "Release page" : "Trang phát hành";
-            install.Text = english ? "Download & install" : "Tải và cài đặt";
-            install.Enabled = false;
-            releasePage.Enabled = false;
-            actions.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 0);
-            actions.Controls.Add(releasePage, 1, 0);
-            actions.Controls.Add(install, 2, 0);
-            root.Controls.Add(actions, 0, 3);
-
-            UiTheme.StyleButton(close, UmiButtonStyle.Secondary);
-            close.Text = english ? "Close" : "Đóng";
-            close.Dock = DockStyle.Right;
-            close.Width = 110;
-            close.DialogResult = DialogResult.Cancel;
-            root.Controls.Add(close, 0, 4);
+            root.Controls.Add(actions, 0, 4);
             Controls.Add(root);
-            AcceptButton = close;
-            CancelButton = close;
+            UiTheme.StyleButton(check, UmiButtonStyle.Secondary);
+            UiTheme.StyleButton(install, UmiButtonStyle.Primary);
+            UiTheme.StyleButton(releasePage, UmiButtonStyle.Ghost);
+            releasePage.BackColor = UiTheme.Canvas;
+            UiTheme.StyleButton(close, UmiButtonStyle.Secondary);
+            check.Text = L("Kiểm tra lại", "Check again");
+            releasePage.Text = "GitHub";
+            tips.SetToolTip(releasePage, L("Xem trang phát hành chính thức", "Open the official release page"));
+            install.Text = L("Tải và cài đặt", "Download & install");
+            install.Enabled = install.Visible = false;
+            close.Text = L("Đóng", "Close");
+            close.DialogResult = DialogResult.Cancel;
+            AcceptButton = CancelButton = close;
             check.Click += async delegate { await CheckForUpdate(); };
-            releasePage.Click += delegate { AppUpdate.OpenReleasePage(release == null ? null : release.ReleaseUrl); };
+            releasePage.Click += delegate {
+                try { AppUpdate.OpenReleasePage(release == null ? null : release.ReleaseUrl); }
+                catch (Exception error) { ShowError(L("Không mở được GitHub.", "Couldn’t open GitHub."), error); }
+            };
             install.Click += async delegate { await DownloadAndInstall(); };
-            Shown += async delegate { await CheckForUpdate(); };
+            SetStatus(L("Đang kiểm tra bản mới trên GitHub…", "Checking GitHub for updates…"), UiTheme.MutedText);
+            Shown += async delegate { close.Focus(); if (checkOnOpen) await CheckForUpdate(); };
         }
 
+        private string L(string vi, string en) { return english ? en : vi; }
+        private void SetStatus(string text, Color color)
+        {
+            status.Text = status.AccessibleName = text;
+            status.ForeColor = color;
+            tips.SetToolTip(status, text);
+        }
+        private void ShowError(string message, Exception error)
+        {
+            SetStatus(message + L("\nThử lại hoặc xem trang GitHub.", "\nTry again or open the GitHub release page."), UiTheme.Warning);
+            tips.SetToolTip(status, error.Message);
+        }
+        private void DisplayRelease(AppRelease result)
+        {
+            release = result;
+            bool newer = release != null && release.IsNewerThanCurrent;
+            bool ready = newer && !string.IsNullOrWhiteSpace(release.DownloadUrl) && !string.IsNullOrWhiteSpace(release.ExpectedSha256);
+            install.Enabled = install.Visible = ready;
+            if (release == null)
+                SetStatus(L("Chưa tìm thấy phiên bản phù hợp trên GitHub.", "No comparable release was found on GitHub."), UiTheme.Warning);
+            else if (!newer)
+            {
+                string latest = L("Bản phát hành mới nhất  ", "Latest release  ") + release.Tag;
+                string message = release.Version != null && string.Equals(release.Version.ToString(release.Version.Build < 0 ? 2 : 3), AppUpdate.CurrentVersionText().Substring(1), StringComparison.Ordinal)
+                    ? L("Bạn đang dùng bản mới nhất.", "You’re up to date.")
+                    : L("Bản trên máy mới hơn bản phát hành.", "The installed build is ahead of this release.");
+                SetStatus(message + Environment.NewLine + latest, UiTheme.Success);
+            }
+            else
+                SetStatus(L("Có bản mới  ", "Update available  ") + release.Tag + Environment.NewLine +
+                    (ready ? L("Umi sẽ kiểm tra SHA-256 trước khi hỏi bạn có muốn cài đặt.", "Umi will verify SHA-256 before asking you to install.")
+                    : L("Thiếu tệp cài đặt hoặc mã kiểm tra. Hãy xem GitHub.", "The file or checksum is missing. Open GitHub for details.")),
+                    ready ? UiTheme.AccentInk : UiTheme.Warning);
+        }
         private async Task CheckForUpdate()
         {
-            check.Enabled = false;
-            install.Enabled = false;
-            releasePage.Enabled = false;
-            status.Text = english ? "Checking the official GitHub release..." : "Đang kiểm tra bản phát hành GitHub chính thức...";
+            if (downloading || !check.Enabled) return;
+            check.Enabled = install.Enabled = install.Visible = false;
+            release = null;
+            SetStatus(L("Đang kiểm tra bản mới trên GitHub…", "Checking GitHub for updates…"), UiTheme.MutedText);
             try
             {
-                release = await AppUpdate.CheckAsync();
-                if (IsDisposed || Disposing) return;
-                if (release == null)
-                    status.Text = english ? "No comparable public release was found." : "Không tìm thấy bản phát hành công khai có thể so sánh.";
-                else if (!release.IsNewerThanCurrent)
-                    status.Text = (english ? "You are up to date. Latest public release  " : "Bạn đang dùng bản mới nhất. Bản phát hành công khai  ") + release.Tag;
-                else
-                {
-                    status.Text = (english ? "New version available  " : "Có phiên bản mới  ") + release.Tag +
-                        (string.IsNullOrEmpty(release.DownloadUrl)
-                            ? (english ? ". Open the release page to download it." : ". Mở trang phát hành để tải.")
-                            : (english ? ". The executable and checksum are ready." : ". Đã có file chạy và checksum."));
-                    releasePage.Enabled = true;
-                    install.Enabled = !string.IsNullOrEmpty(release.DownloadUrl) && !string.IsNullOrEmpty(release.ExpectedSha256);
-                }
+                var result = await AppUpdate.CheckAsync();
+                if (!IsDisposed && !Disposing) DisplayRelease(result);
             }
             catch (Exception error)
             {
                 if (!IsDisposed && !Disposing)
-                    status.Text = (english ? "Update check failed: " : "Kiểm tra cập nhật lỗi: ") + error.Message;
+                    ShowError(L("Chưa kiểm tra được phiên bản.", "Couldn’t check for updates."), error);
             }
-            finally { if (!IsDisposed) check.Enabled = true; }
+            finally { if (!IsDisposed && !Disposing) check.Enabled = true; }
         }
 
         private async Task DownloadAndInstall()
         {
-            if (release == null) return;
+            if (downloading || !install.Enabled || release == null || !release.IsNewerThanCurrent) return;
+            downloading = true;
             check.Enabled = install.Enabled = releasePage.Enabled = false;
-            status.Text = english ? "Downloading and verifying the official executable..." : "Đang tải và kiểm tra file chạy chính thức...";
+            string staged = null;
+            bool installing = false;
+            SetStatus(L("Đang tải và kiểm tra tệp cài đặt…", "Downloading and verifying the executable…"), UiTheme.MutedText);
             try
             {
-                string staged = await AppUpdate.DownloadAndStageAsync(release);
+                staged = await AppUpdate.DownloadAndStageAsync(release);
+                if (IsDisposed || Disposing || !Visible) return;
                 if (MessageBox.Show(this,
-                    english ? "The downloaded file passed its SHA-256 check. Umi will close, replace the current executable and reopen." :
-                        "File tải về đã vượt qua kiểm tra SHA-256. Umi sẽ đóng, thay file hiện tại rồi mở lại.",
-                    english ? "Install Umi " + release.Tag : "Cài Umi " + release.Tag,
-                    MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+                    L("Đã xác minh SHA-256. Umi sẽ đóng, thay tệp hiện tại rồi mở lại. Cài đặt ngay?",
+                        "SHA-256 verified. Umi will close, replace its executable and reopen. Install now?"),
+                    L("Cài Umi ", "Install Umi ") + release.Tag, MessageBoxButtons.OKCancel,
+                    MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.OK)
+                {
+                    SetStatus(L("Đã hủy cài đặt. Phiên bản hiện tại được giữ nguyên.", "Installation cancelled. Your current version is unchanged."), UiTheme.MutedText);
                     return;
+                }
                 AppUpdate.InstallAfterExit(staged);
+                installing = true;
                 Close();
                 Application.Exit();
             }
             catch (Exception error)
             {
-                if (!IsDisposed && !Disposing)
-                    status.Text = (english ? "Update failed: " : "Cập nhật lỗi: ") + error.Message;
-                check.Enabled = true;
-                releasePage.Enabled = true;
+                if (!IsDisposed && !Disposing) ShowError(L("Không cập nhật được ứng dụng.", "Update failed."), error);
+            }
+            finally
+            {
+                if (!installing && !string.IsNullOrEmpty(staged)) { try { File.Delete(staged); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+                downloading = false;
+                if (!installing && !IsDisposed && !Disposing) check.Enabled = install.Enabled = releasePage.Enabled = true;
             }
         }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            WindowTheme.Apply(this);
-        }
+        protected override void Dispose(bool disposing) { if (disposing) tips.Dispose(); base.Dispose(disposing); }
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); WindowTheme.Apply(this); }
     }
 }

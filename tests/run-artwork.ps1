@@ -1,10 +1,10 @@
-param([switch]$SkipBuild)
+param([switch]$SkipBuild, [switch]$Preview)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $projectRoot
 try {
-    if (-not $SkipBuild) { & (Join-Path $projectRoot 'build.ps1') }
-    $application = Join-Path $projectRoot 'UmiAchievementClaimer.exe'
+    if (-not $SkipBuild) { & (Join-Path $projectRoot 'build.ps1') -Preview:$Preview }
+    $application = if ($Preview) { Join-Path $projectRoot 'build\preview\UmiAchievementClaimer.exe' } else { Join-Path $projectRoot 'dist\UmiAchievementClaimer.exe' }
     if (-not (Test-Path -LiteralPath $application)) { throw "Build the application first: $application" }
     $buildDirectory = Join-Path $projectRoot 'build'
     New-Item -ItemType Directory -Force -Path $buildDirectory | Out-Null

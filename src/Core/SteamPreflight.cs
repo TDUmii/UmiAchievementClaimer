@@ -1,35 +1,35 @@
-using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 
 namespace UmiAchievementClaimer
 {
-    // Local, read-only preflight. A positive result cannot guarantee game-specific Steamworks compatibility.
     internal static class SteamPreflight
     {
-        internal static List<string> Inspect(DetectedGame game, bool steamRunning)
+        internal static List<string> Inspect(DetectedGame game, bool steamRunning, bool english)
         {
             var messages = new List<string>();
-            messages.Add((steamRunning ? "[OK] " : "[!] ") +
-                (steamRunning ? "Steam process detected." : "Steam is not running. Start Steam in Online mode."));
+            messages.Add(steamRunning ? (english ? "[OK] Steam is running." : "[OK] Steam đang chạy.") :
+                (english ? "[!] Start Steam in Online mode." : "[!] Hãy mở Steam ở chế độ trực tuyến."));
             if (game == null)
             {
-                messages.Add("[!] No game detected. Choose a game and scan its installation.");
+                messages.Add(english ? "[!] Choose a game to scan." : "[!] Hãy chọn game để quét.");
                 return messages;
             }
             messages.Add(Directory.Exists(game.RootDirectory)
-                ? "[OK] Game directory exists." : "[!] Game directory no longer exists.");
-            messages.Add(!string.IsNullOrWhiteSpace(game.AppId) && Regex.IsMatch(game.AppId, @"^\d+$")
-                ? "[OK] Valid numeric Steam AppID: " + game.AppId : "[!] Steam AppID is invalid.");
+                ? (english ? "[OK] Game folder found." : "[OK] Đã tìm thấy thư mục game.")
+                : (english ? "[!] Game folder is missing." : "[!] Không tìm thấy thư mục game."));
+            messages.Add(Regex.IsMatch(game.AppId ?? "", @"^[0-9]+$")
+                ? "[OK] Steam AppID " + game.AppId : (english ? "[!] Invalid AppID." : "[!] AppID không hợp lệ."));
             messages.Add(File.Exists(game.SteamApiPath)
-                ? "[OK] Steam API source exists." : "[!] Steam API source is missing.");
+                ? (english ? "[OK] Steam API found." : "[OK] Đã tìm thấy Steam API.")
+                : (english ? "[!] Missing Steam API file." : "[!] Thiếu tệp Steam API."));
             messages.Add(game.Architecture == "x64" || game.Architecture == "x86"
-                ? "[OK] Worker architecture: " + game.Architecture : "[!] Unsupported worker architecture.");
+                ? "[OK] " + game.Architecture : (english ? "[!] Unsupported architecture." : "[!] Kiến trúc không hỗ trợ."));
             messages.Add(game.UsesCompatibilityProvider
-                ? "[!] Compatibility provider in use; game support is not guaranteed."
-                : "[i] Game-specific claim support must still be checked in a live Steam session.");
-            messages.Add("[i] A preflight never submits or changes achievements.");
+                ? (english ? "[!] Compatibility mode. Support varies by game." : "[!] Chế độ tương thích. Khả năng hỗ trợ tùy game.")
+                : (english ? "Game compatibility still depends on the Steam session." : "Khả năng tương thích còn tùy phiên đăng nhập Steam."));
+            messages.Add(english ? "This check only reads local information." : "Bước kiểm tra này chỉ đọc thông tin trên máy.");
             return messages;
         }
     }

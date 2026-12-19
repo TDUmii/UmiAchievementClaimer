@@ -1,55 +1,31 @@
 # Architecture
 
-Umi Achievement Claimer keeps the desktop UI, detection logic, data models and native Steam worker separated so changes remain reviewable.
+Umi is a portable .NET Framework WinForms app for Windows x64. The native worker is built for x86 and x64 and embedded in the application with the Umi logo. The desktop process does not load a game's Steam API.
 
-## Source responsibilities
+## Main components
 
-- `src/App`: process entry point and application startup configuration.
-- `src/Core`: dependency-free data models shared by detection and UI.
-- `src/Detection`: Steam manifest discovery, Steam API discovery, PE architecture detection, ZIP/JAR/CAB inspection and compatibility messages.
-- `src/UI`: WinForms composition, visual theme, localization, user selection and worker orchestration.
-- `src/Worker`: isolated x86/x64 native Steamworks bridge. It is compiled twice and embedded in the main EXE.
-- `src/Properties`: assembly identity and version metadata.
+| Area | Responsibility |
+| --- | --- |
+| `src/App` | STA entry point and the WinForms message loop |
+| `src/Detection` | Steam library manifests, installation folders, API discovery, architecture and archive inspection |
+| `src/Core` | Game and achievement models, local preferences, snapshots, preflight, rarity and update checks |
+| `src/UI/ClaimerForm.Layout.cs` | Header, inline library and workspace navigation, disclosure panels, layout and command state |
+| `src/UI/ClaimerForm.cs` | Detection, artwork lifetime, process orchestration, result validation and cleanup |
+| `src/UI/LibraryView.cs` | Virtualized grid/list, local cover loading, favorites, search and keyboard navigation |
+| `src/UI/AchievementGrid.cs` | Model order, checked set, visible rows, sorting, painting and themed scrollbar |
+| `src/Worker` | Separate Steam API process communicating over UTF-8 pipes |
+| `src/Properties` | Application version and assembly identity |
 
-## Dependency direction
+## Data flow
 
-```text
-App -> UI -> Detection -> Core
-          -> Core
+1. At startup the library reads installed manifests on a background task. It requests local covers for visible games, with at most three concurrent loads. A generation number prevents late images from replacing the current inventory.
+2. Explicit game selection starts detection and a read-only list. The UI collects achievement rows and publishes them as one batch only after the worker exits, both pipes close and the count, unique IDs and completion marker agree. Empty, cancelled and failed scans are distinct states.
+3. The canonical items and the checked set live separately from the visible rows. Searching, sorting, switching language or returning to the library keeps checks. Bulk selection and deselection apply to visible rows. Clear all also removes hidden checks.
+4. Review receives the locked selection, the game's identity, total count and number hidden. Approval serializes only the selected API IDs to a temporary file. Cancel is the initial focused action. The selected-mode worker runs only after approval.
+5. The worker reports locally verified and accepted counts separately. Interrupted operations are never automatically retried. The local pending record can be compared with a later read-only scan. Successful distinct snapshots are scoped to Windows profile and AppID, up to 30 per game.
+6. The optional public metadata requests use Steam AppIDs. Store and Community metadata supply image URLs or relative filenames. Only validated HTTPS Steam CDN images are requested. Global rarity is optional. Missing or stale images leave a fallback.
+7. The startup update check reads the official GitHub release. The manual dialog exposes retry, release details and verified installation for eligible versions. Downloading and replacing an executable both require user interaction.
 
-Worker (separate executable; communicates with UI through UTF-8 stdout)
-```
+## Verification
 
-The UI never calls Steam native functions itself. This prevents a 32-bit game DLL from being loaded into the 64-bit WinForms process and keeps native crashes isolated to the temporary worker process.
-
-For protected games that do not expose their own Steam API on disk, detection may select a tested compatible x64 Steam API provider already present in another local Steam installation. The selected AppID and game root remain those of the target game; the provider file is read in place and neither game installation is modified.
-
-## Safe list/claim boundary
-
-The worker has explicit modes:
-
-- `list`: reads schema, names, descriptions and current status, then exits before `SetAchievement` and `StoreStats`.
-- `selected`: reads a temporary Base64-encoded selection file and submits only matching achievement API IDs.
-- `probe`: validates interface/count only.
-
-The application starts with zero checked achievements. Selection changes are local UI state until the user presses the claim button and confirms the exact selected count.
-
-After `StoreStats`, selected mode reloads current stats and verifies every requested achievement before reporting success.
-
-## Steam Midnight UI
-
-`AchievementGrid` retains the canonical achievement collection separately from its visible rows. Checked model objects remain selected when search or state filters hide them. The Claim footer reports all selected objects and the hidden subset; the selection file serializes only the explicitly confirmed models' API IDs.
-
-Bulk selection changes only visible rows. Clear all clears the full selection. Filtering is case-insensitive across name, description and API ID, and never changes checked state.
-
-`ClaimConfirmationDialog` is a presentation-only modal. It shows game/AppID/count and the profile-change warning, returning OK only from its explicit Claim button. Enter and Escape default to Cancel. The existing worker launch remains in `ClaimerForm` after confirmation.
-
-The UI disables all game-context and selection controls while a worker is active. Detection rejects attempts to switch game during a worker operation, and close protection remains active until the UI-thread exit callback has finished.
-
-`SteamArtwork` is separate from the Steam worker. It reads public store/community metadata and downloads cover/icon images from official Steam CDN hosts. The form requests icons only for displayed rows, caches them for the current game and discards stale results after a game change. Artwork failures keep the built-in placeholder and never prevent the normal achievement workflow.
-
-`UiTheme` owns the mutable visual tokens. It starts with Steam Midnight, can switch live to Carbon, Arcade or a custom accent through `SettingsDialog`, derives hover/pressed and primary-text contrast colors, and persists the choice in the user's application data directory. `ClaimerForm` and `AchievementGrid` refresh their native controls when the token set changes; no webview or external theme package is used.
-
-`WindowTheme` uses the Windows DWM API to request an immersive dark native frame and explicit black border/caption colors. Windows 11 supports the explicit colors; older builds can fall back without changing the standard system buttons or resize behavior.
-
-`tests/run-ui.ps1` compiles a separate STA regression harness against the built application. It uses reflection to seed synthetic data and test native UI state without invoking detection, launching workers or claiming real achievements. Its `DrawToBitmap` captures are render checks, not proof of real Steam integration or a hardware DPI session.
+The UI regression harness uses a separate settings folder, synthetic manifests, achievement data and worker messages. A disposable child process tests cancellation. The optional network test checks public artwork. The preview build and packaging switches write under `build/preview` and do not prune stable packages. [QA notes](QA_V1_13_0_UI.md) describe the checks and limits.

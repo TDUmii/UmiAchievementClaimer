@@ -33,11 +33,11 @@ internal static class UiTheme
 
     static UiTheme()
     {
-        ApplyPalette("Steam Midnight", Color.FromArgb(169, 153, 237),
-            Color.FromArgb(12, 20, 34), Color.FromArgb(25, 40, 59), Color.FromArgb(19, 31, 47),
-            Color.FromArgb(48, 65, 86), Color.FromArgb(116, 211, 232), Color.FromArgb(235, 241, 250),
-            Color.FromArgb(164, 181, 203), Color.FromArgb(126, 217, 184), Color.FromArgb(24, 55, 53),
-            Color.FromArgb(243, 179, 122), Color.FromArgb(45, 55, 75), false);
+        ApplyPalette("Steam Midnight", Color.FromArgb(177, 163, 255),
+            Color.FromArgb(15, 18, 28), Color.FromArgb(26, 31, 45), Color.FromArgb(21, 25, 37),
+            Color.FromArgb(50, 57, 76), Color.FromArgb(145, 208, 248), Color.FromArgb(239, 242, 252),
+            Color.FromArgb(165, 176, 200), Color.FromArgb(113, 219, 175), Color.FromArgb(26, 56, 49),
+            Color.FromArgb(248, 193, 119), Color.FromArgb(41, 48, 66), false);
         LoadSavedTheme();
     }
 
@@ -77,11 +77,11 @@ internal static class UiTheme
                 Color.FromArgb(255, 142, 158), Color.FromArgb(64, 54, 85), true);
             return;
         }
-        ApplyPalette("Steam Midnight", Color.FromArgb(169, 153, 237),
-            Color.FromArgb(12, 20, 34), Color.FromArgb(25, 40, 59), Color.FromArgb(19, 31, 47),
-            Color.FromArgb(48, 65, 86), Color.FromArgb(116, 211, 232), Color.FromArgb(235, 241, 250),
-            Color.FromArgb(164, 181, 203), Color.FromArgb(126, 217, 184), Color.FromArgb(24, 55, 53),
-            Color.FromArgb(243, 179, 122), Color.FromArgb(45, 55, 75), true);
+        ApplyPalette("Steam Midnight", Color.FromArgb(177, 163, 255),
+            Color.FromArgb(15, 18, 28), Color.FromArgb(26, 31, 45), Color.FromArgb(21, 25, 37),
+            Color.FromArgb(50, 57, 76), Color.FromArgb(145, 208, 248), Color.FromArgb(239, 242, 252),
+            Color.FromArgb(165, 176, 200), Color.FromArgb(113, 219, 175), Color.FromArgb(26, 56, 49),
+            Color.FromArgb(248, 193, 119), Color.FromArgb(41, 48, 66), true);
     }
 
     public static void ApplyCustomAccent(Color accent)
@@ -118,6 +118,17 @@ internal static class UiTheme
         if (Changed != null) Changed(null, EventArgs.Empty);
     }
 
+    internal static Color Mix(Color a, Color b, int percent)
+    {
+        return Color.FromArgb((a.R * (100 - percent) + b.R * percent) / 100,
+            (a.G * (100 - percent) + b.G * percent) / 100, (a.B * (100 - percent) + b.B * percent) / 100);
+    }
+
+    internal static Color AccentInk
+    {
+        get { return (Primary.R * 299 + Primary.G * 587 + Primary.B * 114) > 140000 ? Primary : Mix(Primary, Text, 68); }
+    }
+
     private static Color Adjust(Color color, int amount)
     {
         return Color.FromArgb(255,
@@ -136,7 +147,7 @@ internal static class UiTheme
     {
         get
         {
-            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UmiAchievementClaimer");
+            string folder = UserPreferences.Folder;
             return Path.Combine(folder, "theme.cfg");
         }
     }
@@ -207,10 +218,10 @@ internal static class UiTheme
         button.FlatAppearance.BorderSize = style == UmiButtonStyle.Secondary ? 1 : 0;
         button.FlatAppearance.BorderColor = Border;
         bool primary = style == UmiButtonStyle.Primary || style == UmiButtonStyle.Accent;
-        button.Font = DisplayFont(9.1F, primary ? FontStyle.Bold : FontStyle.Regular);
+        if (button.Font.Name != "Segoe UI" || Math.Abs(button.Font.SizeInPoints - 9.5F) > .01F || button.Font.Bold != primary)
+            button.Font = Font(9.5F, primary ? FontStyle.Bold : FontStyle.Regular);
         button.Cursor = Cursors.Hand;
-        button.Margin = new Padding(0);
-        button.Padding = new Padding(10, 0, 10, 0);
+        button.Padding = new Padding(5, 0, 5, 0);
         button.UseVisualStyleBackColor = false;
         button.BackColor = primary ? Primary : (style == UmiButtonStyle.Secondary ? SurfaceMuted : Surface);
         button.ForeColor = primary ? PrimaryText : Text;
@@ -228,10 +239,15 @@ internal sealed class UmiButton : Button
     private bool keyboardFocus;
 
     public UmiButtonStyle StyleKind { get; internal set; }
+    private Glyph iconKind;
+    internal Glyph IconKind { get { return iconKind; } set { iconKind = value; Invalidate(); } }
+    internal bool ShowArrow { get; set; }
+    internal bool Quiet { get; set; }
 
     public UmiButton()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        UseMnemonic = false;
     }
 
     protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
@@ -248,17 +264,33 @@ internal sealed class UmiButton : Button
         if (Width < 2 || Height < 2) return;
         e.Graphics.Clear(Parent == null ? UiTheme.Surface : Parent.BackColor);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        Color fill = !Enabled ? UiTheme.Disabled : pressed ? FlatAppearance.MouseDownBackColor : hovered ? FlatAppearance.MouseOverBackColor : BackColor;
+        bool ghost = StyleKind == UmiButtonStyle.Ghost;
+        Color fill = !Enabled ? (ghost ? BackColor : UiTheme.Disabled) : pressed ? FlatAppearance.MouseDownBackColor :
+            (hovered && !Quiet) ? FlatAppearance.MouseOverBackColor : BackColor;
         using (GraphicsPath path = UiTheme.RoundedRectangle(new Rectangle(1, 1, Width - 2, Height - 2), 8))
         using (SolidBrush brush = new SolidBrush(fill))
         {
             e.Graphics.FillPath(brush, path);
-            if (FlatAppearance.BorderSize > 0 || (Focused && keyboardFocus))
-                using (Pen pen = new Pen(Focused && keyboardFocus ? UiTheme.Cyan : UiTheme.Border, Focused && keyboardFocus ? 2F : 1F))
+            if ((Enabled && FlatAppearance.BorderSize > 0) || (Focused && keyboardFocus && ShowFocusCues))
+                using (Pen pen = new Pen(Focused && keyboardFocus && ShowFocusCues ? UiTheme.Cyan : UiTheme.Border, Focused && keyboardFocus && ShowFocusCues ? 2F : 1F))
                     e.Graphics.DrawPath(pen, path);
         }
-        TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(Padding.Left, 0, Width - Padding.Horizontal, Height),
-            Enabled ? ForeColor : UiTheme.MutedText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        Color ink = Enabled ? ForeColor : UiTheme.MutedText;
+        var flags = TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+        int d = Math.Min(Height - 4, Math.Max(15, Font.Height));
+        int gap = Math.Max(4, d / 3);
+        int icon = IconKind == Glyph.None ? 0 : d + (Text.Length > 0 ? gap : 0);
+        int tail = ShowArrow ? d : 0;
+        int textWidth = Text.Length == 0 ? 0 : Math.Min(Math.Max(1, Width - icon - tail - Padding.Horizontal),
+            TextRenderer.MeasureText(e.Graphics, Text, Font, new Size(32767, 32767),
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width + 3);
+        int x = (Width - icon - textWidth - tail) / 2;
+        if (icon > 0) UiGlyph.Draw(e.Graphics, IconKind, new Rectangle(x, (Height - d) / 2, d, d), ink);
+        if (textWidth > 0) TextRenderer.DrawText(e.Graphics, Text, Font,
+            new Rectangle(x + icon, 0, textWidth, Height), ink, flags | TextFormatFlags.HorizontalCenter);
+        if (ShowArrow) UiGlyph.Draw(e.Graphics, Glyph.Down,
+            new Rectangle(x + icon + textWidth + 2, (Height - d + 3) / 2, d - 3, d - 3), ink);
     }
 }
 

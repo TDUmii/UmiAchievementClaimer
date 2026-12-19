@@ -21,7 +21,11 @@ internal sealed class AchievementGrid : DataGridView
     public event EventHandler ChecksChanged;
     public event EventHandler SelectedItemChanged;
     public Func<AchievementItem, Image> ArtworkProvider { get; set; }
-    public string EmptyStateMessage { get; set; }
+    public int UnlockedCount { get; private set; }
+    public int CheckedCount { get { return checkedItems.Count; } }
+    public int VisibleLockedCount { get { return Rows.Cast<DataGridViewRow>().Count(r => !((AchievementItem)r.Tag).Achieved); } }
+    public int VisibleCheckedCount { get { return checkedItems.Count == 0 ? 0 : Rows.Cast<DataGridViewRow>().Count(r => checkedItems.Contains((AchievementItem)r.Tag)); } }
+    private int hovered = -1;
 
     public AchievementGrid()
     {
@@ -41,7 +45,7 @@ internal sealed class AchievementGrid : DataGridView
         MultiSelect = false;
         SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         CellBorderStyle = DataGridViewCellBorderStyle.None;
-        EditMode = DataGridViewEditMode.EditOnEnter;
+        EditMode = DataGridViewEditMode.EditProgrammatically;
         // The list uses a themed companion scrollbar so it stays inside the Steam Midnight surface.
         ScrollBars = ScrollBars.None;
         EnableHeadersVisualStyles = false;
@@ -61,10 +65,20 @@ internal sealed class AchievementGrid : DataGridView
             column.SortMode = DataGridViewColumnSortMode.NotSortable;
         ApplyMetrics();
 
-        CurrentCellDirtyStateChanged += delegate
+        CellMouseEnter += delegate(object sender, DataGridViewCellEventArgs e) {
+            if (e.RowIndex == hovered) return;
+            int old = hovered; hovered = e.RowIndex;
+            if (old >= 0 && old < Rows.Count) InvalidateRow(old);
+            if (hovered >= 0 && hovered < Rows.Count) InvalidateRow(hovered);
+        };
+        MouseLeave += delegate { hovered = -1; Invalidate(); };
+        CellMouseClick += delegate(object sender, DataGridViewCellMouseEventArgs e)
         {
-            if (IsCurrentCellDirty && CurrentCell != null && CurrentCell.ColumnIndex == 0)
-                CommitEdit(DataGridViewDataErrorContexts.Commit);
+            // The entire first cell is the hit target, including the area around the drawn check.
+            if (!Enabled || e.Button != MouseButtons.Left || e.ColumnIndex != 0 || e.RowIndex < 0 || e.Clicks != 1) return;
+            DataGridViewRow row = Rows[e.RowIndex];
+            var item = row.Tag as AchievementItem;
+            if (item != null && !item.Achieved) row.Cells[0].Value = !Convert.ToBoolean(row.Cells[0].Value);
         };
         CellValueChanged += delegate(object sender, DataGridViewCellEventArgs e)
         {
@@ -74,6 +88,11 @@ internal sealed class AchievementGrid : DataGridView
             AchievementItem item = row.Tag as AchievementItem;
             if (item == null)
                 return;
+            if (item.Achieved)
+            {
+                if (Convert.ToBoolean(row.Cells[0].Value)) row.Cells[0].Value = false;
+                return;
+            }
             if (Convert.ToBoolean(row.Cells[0].Value))
                 checkedItems.Add(item);
             else
@@ -88,16 +107,14 @@ internal sealed class AchievementGrid : DataGridView
         };
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    public void ReplaceItems(IEnumerable<AchievementItem> items)
     {
-        base.OnPaint(e);
-        if (Rows.Count == 0 && !string.IsNullOrEmpty(EmptyStateMessage) && ClientSize.Height >= 45)
-        {
-            Rectangle textArea = new Rectangle(24, 8, Math.Max(1, ClientSize.Width - 48), Math.Max(1, ClientSize.Height - 16));
-            using (Font font = UiTheme.DisplayFont(11.5F))
-                TextRenderer.DrawText(e.Graphics, EmptyStateMessage, font, textArea, UiTheme.MutedText,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-        }
+        checkedItems.Clear();
+        Items.Clear();
+        Items.AddRange(items);
+        UnlockedCount = Items.Count(i => i.Achieved);
+        ApplyFilter(query, filter);
+        RaiseChecksChanged();
     }
 
     public IEnumerable<AchievementItem> CheckedItems
@@ -111,7 +128,15 @@ internal sealed class AchievementGrid : DataGridView
     }
 
     public int VisibleCount { get { return Rows.Count; } }
-    public int SortMode { get { return sortMode; } set { sortMode = Math.Max(0, Math.Min(3, value)); ApplyFilter(query, filter); } }
+    public int SortMode { get { return sortMode; } set { sortMode = Math.Max(0, Math.Min(5, value)); ApplyFilter(query, filter); } }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (!Enabled || e.Delta == 0) return;
+        var handled = e as HandledMouseEventArgs;
+        if (handled != null) handled.Handled = true;
+        ScrollBy(e.Delta);
+    }
 
     public void ScrollBy(int delta)
     {
@@ -122,7 +147,7 @@ internal sealed class AchievementGrid : DataGridView
         int current = FirstDisplayedScrollingRowIndex;
         if (current < 0)
             current = 0;
-        int step = Math.Max(1, Math.Abs(delta) / 120);
+        int step = Math.Max(1, Math.Abs(delta) / 120) * Math.Max(1, SystemInformation.MouseWheelScrollLines < 0 ? visible : SystemInformation.MouseWheelScrollLines);
         int next = Math.Max(0, Math.Min(maximum, current + (delta < 0 ? step : -step)));
         if (next == current)
             return;
@@ -145,7 +170,6 @@ internal sealed class AchievementGrid : DataGridView
         DefaultCellStyle.ForeColor = UiTheme.Text;
         DefaultCellStyle.SelectionBackColor = UiTheme.SurfaceMuted;
         DefaultCellStyle.SelectionForeColor = UiTheme.Text;
-        Font = UiTheme.Font(9.5F);
         Invalidate();
     }
 
@@ -155,7 +179,7 @@ internal sealed class AchievementGrid : DataGridView
         set
         {
             english = value;
-            AccessibleName = english ? "Achievements" : "Danh sách achievement";
+            AccessibleName = english ? "Achievements" : "Danh sách thành tựu";
             Columns[0].HeaderText = english ? "Select" : "Chọn";
             Columns[3].HeaderText = english ? "Status" : "Trạng thái";
             foreach (DataGridViewRow row in Rows)
@@ -169,6 +193,7 @@ internal sealed class AchievementGrid : DataGridView
         if (item == null)
             return;
         Items.Add(item);
+        if (item.Achieved) UnlockedCount++;
         if (Matches(item))
         {
             AddRow(item);
@@ -183,6 +208,7 @@ internal sealed class AchievementGrid : DataGridView
         try
         {
             Items.Clear();
+            UnlockedCount = 0;
             checkedItems.Clear();
             Rows.Clear();
         }
@@ -206,8 +232,11 @@ internal sealed class AchievementGrid : DataGridView
             if (sortMode == 1) result = result.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase);
             if (sortMode == 2) result = result.OrderBy(x => x.Achieved).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase);
             if (sortMode == 3) result = result.OrderByDescending(x => x.Achieved).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase);
-            foreach (AchievementItem item in result)
-                AddRow(item);
+            if (sortMode == 4) result = result.OrderBy(x => x.GlobalPercent < 0 ? double.MaxValue : x.GlobalPercent);
+            if (sortMode == 5) result = result.OrderByDescending(x => x.GlobalPercent);
+            hovered = -1;
+            DataGridViewRow[] rows = result.Select(CreateRow).ToArray();
+            if (rows.Length > 0) Rows.AddRange(rows);
             foreach (DataGridViewRow row in Rows)
                 if (ReferenceEquals(row.Tag, current))
                 {
@@ -235,7 +264,7 @@ internal sealed class AchievementGrid : DataGridView
             foreach (DataGridViewRow row in Rows)
             {
                 AchievementItem item = (AchievementItem)row.Tag;
-                bool selected = predicate(item);
+                bool selected = !item.Achieved && predicate(item);
                 if (selected)
                     checkedItems.Add(item);
                 else
@@ -265,7 +294,8 @@ internal sealed class AchievementGrid : DataGridView
     private bool Matches(AchievementItem item)
     {
         return (filter != 1 || !item.Achieved) && (filter != 2 || item.Achieved)
-            && (query.Length == 0 || Contains(item.Name, query) || Contains(item.Id, query) || Contains(item.Description, query));
+            && (filter != 3 || checkedItems.Contains(item))
+            && (query.Length == 0 || SearchText.Matches(item.Name, query) || Contains(item.Id, query) || SearchText.Matches(item.Description, query));
     }
 
     private static bool Contains(string text, string search)
@@ -278,21 +308,23 @@ internal sealed class AchievementGrid : DataGridView
         return english ? (item.Achieved ? "Unlocked" : "Locked") : (item.Achieved ? "Đã mở" : "Chưa mở");
     }
 
+    private DataGridViewRow CreateRow(AchievementItem item)
+    {
+        DataGridViewRow row = (DataGridViewRow)RowTemplate.Clone();
+        row.CreateCells(this, checkedItems.Contains(item), string.Empty,
+            (item.Name ?? item.Id) + Environment.NewLine + (item.Description ?? string.Empty), Status(item));
+        row.Tag = item;
+        row.Cells[0].ReadOnly = item.Achieved;
+        string tooltip = (item.Name ?? item.Id) + Environment.NewLine + (item.Description ?? string.Empty)
+            + Environment.NewLine + "API ID  " + item.Id;
+        foreach (DataGridViewCell cell in row.Cells) cell.ToolTipText = tooltip;
+        return row;
+    }
     private void AddRow(AchievementItem item)
     {
         bool previous = updating;
         updating = true;
-        try
-        {
-            int index = Rows.Add(checkedItems.Contains(item), string.Empty,
-                (item.Name ?? item.Id) + Environment.NewLine + (item.Description ?? string.Empty), Status(item));
-            DataGridViewRow row = Rows[index];
-            row.Tag = item;
-            string tooltip = (item.Name ?? item.Id) + Environment.NewLine + (item.Description ?? string.Empty)
-                + Environment.NewLine + "API ID: " + item.Id;
-            foreach (DataGridViewCell cell in row.Cells)
-                cell.ToolTipText = tooltip;
-        }
+        try { Rows.Add(CreateRow(item)); }
         finally { updating = previous; }
     }
 
@@ -306,6 +338,7 @@ internal sealed class AchievementGrid : DataGridView
     {
         if (e.KeyCode == Keys.Space && e.Modifiers == Keys.None && Enabled && CurrentRow != null)
         {
+            if (SelectedItem == null || SelectedItem.Achieved) return true;
             DataGridViewCell checkbox = CurrentRow.Cells[0];
             checkbox.Value = !Convert.ToBoolean(checkbox.Value);
             e.Handled = true;
@@ -318,6 +351,7 @@ internal sealed class AchievementGrid : DataGridView
     {
         if (keyData == Keys.Space && Enabled && CurrentRow != null)
         {
+            if (SelectedItem == null || SelectedItem.Achieved) return true;
             DataGridViewCell checkbox = CurrentRow.Cells[0];
             checkbox.Value = !Convert.ToBoolean(checkbox.Value);
             return true;
@@ -330,7 +364,7 @@ internal sealed class AchievementGrid : DataGridView
         base.OnFontChanged(e);
         if (titleFont != null)
             titleFont.Dispose();
-        titleFont = UiTheme.DisplayFont(Font.SizeInPoints, FontStyle.Bold);
+        titleFont = UiTheme.Font(Font.SizeInPoints + .25F, FontStyle.Bold);
         if (Columns.Count == 4)
             ApplyMetrics();
     }
@@ -338,105 +372,97 @@ internal sealed class AchievementGrid : DataGridView
     private void ApplyMetrics()
     {
         float scale = Font.Height / 15F;
-        RowTemplate.Height = Math.Max(54, Font.Height * 3 + 8);
+        RowTemplate.Height = Math.Max(48, Font.Height * 3 - 1);
         foreach (DataGridViewRow row in Rows)
             row.Height = RowTemplate.Height;
         Columns[0].Width = Math.Max(36, (int)(40 * scale));
-        Columns[1].Width = Math.Max(38, (int)(40 * scale));
-        Columns[3].Width = Math.Max(92, (int)(96 * scale));
+        Columns[1].Width = Math.Max(43, (int)(44 * scale));
+        Columns[3].Width = Math.Max(180, (int)(192 * scale));
     }
 
     protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e)
     {
-        if (e.RowIndex < 0 || e.ColumnIndex < 0)
-        {
-            base.OnCellPainting(e);
-            return;
-        }
-        AchievementItem item = Rows[e.RowIndex].Tag as AchievementItem;
-        if (item == null)
-        {
-            base.OnCellPainting(e);
-            return;
-        }
-        Rectangle bounds = e.CellBounds;
-        bool selected = (e.State & DataGridViewElementStates.Selected) != 0;
-        Color background = selected ? UiTheme.SurfaceMuted : UiTheme.Surface;
-        using (SolidBrush brush = new SolidBrush(background))
-            e.Graphics.FillRectangle(brush, bounds);
-        using (Pen border = new Pen(UiTheme.Border))
-            e.Graphics.DrawLine(border, bounds.Left, bounds.Bottom - 1, bounds.Right, bounds.Bottom - 1);
-
-        int scale = Math.Max(1, Font.Height / 15);
+        if (e.RowIndex < 0 || e.ColumnIndex < 0 || !(Rows[e.RowIndex].Tag is AchievementItem))
+        { base.OnCellPainting(e); return; }
+        var item = (AchievementItem)Rows[e.RowIndex].Tag;
+        Rectangle b = e.CellBounds;
+        Graphics g = e.Graphics;
+        bool current = (e.State & DataGridViewElementStates.Selected) != 0;
+        bool marked = checkedItems.Contains(item);
+        Color bg = marked ? UiTheme.Mix(UiTheme.Surface, UiTheme.Primary, 12) :
+            hovered == e.RowIndex || (current && Focused) ? UiTheme.Mix(UiTheme.Surface, UiTheme.Text, 5) : UiTheme.Surface;
+        using (var brush = new SolidBrush(bg)) g.FillRectangle(brush, b);
+        using (var line = new Pen(UiTheme.Mix(UiTheme.Surface, UiTheme.Border, 70)))
+            g.DrawLine(line, b.Left, b.Bottom - 1, b.Right, b.Bottom - 1);
+        int d = Math.Max(16, Font.Height);
+        var flags = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine |
+            TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
         if (e.ColumnIndex == 0)
         {
-            int side = Math.Max(16, Font.Height);
-            Rectangle box = new Rectangle(bounds.Left + (bounds.Width - side) / 2, bounds.Top + (bounds.Height - side) / 2, side, side);
-            bool isChecked = checkedItems.Contains(item);
-            using (SolidBrush brush = new SolidBrush(isChecked ? UiTheme.Primary : UiTheme.Canvas))
-                e.Graphics.FillRectangle(brush, box);
-            using (Pen pen = new Pen(isChecked ? UiTheme.Primary : UiTheme.MutedText))
-                e.Graphics.DrawRectangle(pen, box);
-            if (isChecked)
-                using (Pen pen = new Pen(UiTheme.PrimaryText, 2F))
-                {
-                    e.Graphics.DrawLines(pen, new Point[] {
-                        new Point(box.Left + side / 4, box.Top + side / 2),
-                        new Point(box.Left + side * 9 / 20, box.Top + side * 7 / 10),
-                        new Point(box.Left + side * 4 / 5, box.Top + side / 3) });
-                }
-            if (Focused && CurrentCell != null && CurrentCell.RowIndex == e.RowIndex && CurrentCell.ColumnIndex == 0)
-                ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(box, 4, 4), UiTheme.Primary, background);
+            Rectangle box = new Rectangle(b.Left + (b.Width - d) / 2, b.Top + (b.Height - d) / 2, d, d);
+            if (item.Achieved) UiGlyph.Draw(g, Glyph.Check, box, UiTheme.Success);
+            else
+            {
+                SmoothingMode old = g.SmoothingMode;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var outline = UiTheme.RoundedRectangle(box, 4))
+                using (var fill = new SolidBrush(marked ? UiTheme.Primary : UiTheme.SurfaceMuted))
+                using (var pen = new Pen(marked ? UiTheme.Primary : UiTheme.MutedText, 1.25f))
+                { g.FillPath(fill, outline); g.DrawPath(pen, outline); }
+                if (marked) UiGlyph.Draw(g, Glyph.Check, Rectangle.Inflate(box, -1, -1), UiTheme.PrimaryText);
+                g.SmoothingMode = old;
+            }
         }
         else if (e.ColumnIndex == 1)
         {
-            Image artwork = ArtworkProvider == null ? null : ArtworkProvider(item);
-            if (artwork != null)
+            int size = Math.Min(b.Width - 7, b.Height - 16);
+            var icon = new Rectangle(b.Left + (b.Width - size) / 2, b.Top + (b.Height - size) / 2, size, size);
+            Image art = ArtworkProvider == null ? null : ArtworkProvider(item);
+            if (art != null)
             {
-                int side = Math.Min(bounds.Width - 8, Font.Height * 2);
-                Rectangle target = new Rectangle(bounds.Left + (bounds.Width - side) / 2, bounds.Top + (bounds.Height - side) / 2, side, side);
-                InterpolationMode previous = e.Graphics.InterpolationMode;
-                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                e.Graphics.DrawImage(artwork, target);
-                e.Graphics.InterpolationMode = previous;
-                e.Handled = true;
-                return;
+                var state = g.Save();
+                using (var shape = UiTheme.RoundedRectangle(icon, 6)) g.SetClip(shape, CombineMode.Intersect);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(art, icon);
+                g.Restore(state);
             }
-            float x = bounds.Left + bounds.Width / 2F;
-            float y = bounds.Top + bounds.Height / 2F;
-            float r = Math.Min(bounds.Width * .3F, Font.Height);
-            SmoothingMode oldMode = e.Graphics.SmoothingMode;
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (Pen pen = new Pen(item.Achieved ? UiTheme.Success : UiTheme.Primary, 1.6F))
+            else
             {
-                e.Graphics.DrawPolygon(pen, new PointF[] { new PointF(x, y - r), new PointF(x + r, y), new PointF(x, y + r), new PointF(x - r, y) });
-                e.Graphics.DrawLine(pen, x - r / 2, y, x + r / 2, y);
-                e.Graphics.DrawLine(pen, x, y - r / 2, x, y + r / 2);
+                using (var shape = UiTheme.RoundedRectangle(icon, 8))
+                using (var fill = new SolidBrush(item.Achieved ? UiTheme.SuccessSurface : UiTheme.SurfaceMuted)) g.FillPath(fill, shape);
+                int inset = Math.Max(3, size / 5);
+                UiGlyph.Draw(g, Glyph.Trophy, Rectangle.Inflate(icon, -inset, -inset), item.Achieved ? UiTheme.Success : UiTheme.MutedText);
             }
-            e.Graphics.SmoothingMode = oldMode;
         }
         else if (e.ColumnIndex == 2)
         {
-            int lineHeight = Font.Height + 2;
-            int top = bounds.Top + (bounds.Height - lineHeight * 2) / 2;
-            Rectangle title = new Rectangle(bounds.Left + 4 * scale, top, Math.Max(0, bounds.Width - 12 * scale), lineHeight);
-            Rectangle description = new Rectangle(title.Left, top + lineHeight, title.Width, lineHeight);
-            TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
-            TextRenderer.DrawText(e.Graphics, item.Name ?? item.Id, titleFont ?? Font, title, UiTheme.Text, flags);
-            TextRenderer.DrawText(e.Graphics, string.IsNullOrWhiteSpace(item.Description)
-                ? (english ? "No description available" : "Không có mô tả") : item.Description, Font, description, UiTheme.MutedText, flags);
-            if (Focused && CurrentRow != null && CurrentRow.Index == e.RowIndex && CurrentCell.ColumnIndex != 0)
-                ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(bounds, -3, -6), UiTheme.Primary, background);
+            int line = Font.Height + 2;
+            Rectangle title = new Rectangle(b.Left + 9, b.Top + b.Height / 2 - line - 1, Math.Max(1, b.Width - 18), line);
+            Rectangle desc = new Rectangle(title.Left, b.Top + b.Height / 2, title.Width, line);
+            TextRenderer.DrawText(g, item.Name ?? item.Id, titleFont ?? Font, title, UiTheme.Text, flags);
+            TextRenderer.DrawText(g, string.IsNullOrWhiteSpace(item.Description)
+                ? (english ? "No description" : "Chưa có mô tả") : item.Description, Font, desc, UiTheme.MutedText, flags);
         }
         else if (e.ColumnIndex == 3)
         {
-            Rectangle textBounds = Rectangle.Inflate(bounds, -6 * scale, 0);
-            TextRenderer.DrawText(e.Graphics, Status(item), Font, textBounds, item.Achieved ? UiTheme.Success : UiTheme.Warning,
-                TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+            int split = b.Left + b.Width * 45 / 100;
+            int cy = b.Top + (b.Height - d) / 2;
+            if (item.GlobalPercent >= 0)
+            {
+                UiGlyph.Draw(g, Glyph.People, new Rectangle(b.Left + 5, cy, d, d), UiTheme.MutedText);
+                TextRenderer.DrawText(g, item.GlobalPercent.ToString("0.#") + "%", Font,
+                    new Rectangle(b.Left + d + 11, b.Top, Math.Max(1, split - b.Left - d - 12), b.Height),
+                    item.GlobalPercent <= 5 ? UiTheme.AccentInk : UiTheme.MutedText, flags);
+            }
+            Color status = item.Achieved ? UiTheme.Success : UiTheme.MutedText;
+            UiGlyph.Draw(g, item.Achieved ? Glyph.Check : Glyph.Lock, new Rectangle(split + 5, cy, d, d), status);
+            TextRenderer.DrawText(g, Status(item), Font, new Rectangle(split + d + 10, b.Top,
+                Math.Max(1, b.Right - split - d - 14), b.Height), status, flags);
         }
+        if (Focused && ShowFocusCues && current && CurrentCell != null && CurrentCell.ColumnIndex == e.ColumnIndex)
+            ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(b, -3, -4), UiTheme.AccentInk, bg);
         e.Handled = true;
     }
-
     protected override void Dispose(bool disposing)
     {
         if (disposing && titleFont != null)
@@ -510,7 +536,7 @@ internal sealed class ThemedScrollBar : Control
         get
         {
             int content = Math.Max(1, maximum - minimum + 1);
-            int thumbHeight = Math.Max(28, (int)Math.Round(TrackHeight * (LargeChange / (double)(content + LargeChange))));
+            int thumbHeight = Math.Max(28, (int)Math.Round(TrackHeight * (LargeChange / (double)content)));
             thumbHeight = Math.Min(TrackHeight, thumbHeight);
             int travel = Math.Max(0, TrackHeight - thumbHeight);
             int range = Math.Max(1, EffectiveMaximum - minimum);
@@ -602,6 +628,12 @@ internal sealed class ThemedScrollBar : Control
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (e.KeyCode == Keys.Home || e.KeyCode == Keys.End)
+        {
+            SetValue(e.KeyCode == Keys.Home ? minimum : EffectiveMaximum, true);
+            e.Handled = true;
+            return;
+        }
         if (e.KeyCode == Keys.Up)
         {
             SetValue(value - 1, true);
@@ -632,7 +664,7 @@ internal sealed class ThemedScrollBar : Control
     protected override bool IsInputKey(Keys keyData)
     {
         Keys key = keyData & Keys.KeyCode;
-        return key == Keys.Up || key == Keys.Down || key == Keys.PageUp || key == Keys.PageDown || base.IsInputKey(keyData);
+        return key == Keys.Up || key == Keys.Down || key == Keys.Home || key == Keys.End || key == Keys.PageUp || key == Keys.PageDown || base.IsInputKey(keyData);
     }
 }
 }

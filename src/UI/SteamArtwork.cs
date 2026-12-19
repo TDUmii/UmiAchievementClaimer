@@ -41,13 +41,13 @@ internal sealed class SteamArtwork : IDisposable
         using (CancellationTokenSource deadline = new CancellationTokenSource(15000))
         {
             Task<string> store = ReadTextAsync("https://store.steampowered.com/api/appdetails?appids=" + id + "&l=english", deadline.Token);
-            Task<string> community = ReadTextAsync("https://steamcommunity.com/stats/" + id + "/achievements/?l=english", deadline.Token);
+            Task<string> community = ReadTextAsync("https://steamcommunity.com/achievements/" + id + "?l=english", deadline.Token);
             await Task.WhenAll(store, community).ConfigureAwait(false);
             string coverUrl = null;
             try { coverUrl = artwork.ReadStore(store.Result, id); }
             catch (ArgumentException) { }
             catch (InvalidOperationException) { }
-            try { artwork.ReadCommunity(community.Result); }
+            try { artwork.ReadCommunity(community.Result, id); }
             catch (ArgumentException) { }
             catch (InvalidOperationException) { }
             Uri allowedCover;
@@ -58,12 +58,15 @@ internal sealed class SteamArtwork : IDisposable
         return artwork;
     }
 
-    private static Image TryLocalSteamCover(string id)
+    internal static Image TryLocalSteamCover(string id)
     {
         try
         {
+            if (!Regex.IsMatch(id ?? "", @"^[0-9]{1,12}$")) return null;
+            string configured = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
             string[] roots = new string[]
             {
+                configured,
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Steam"),
                 @"C:\Program Files (x86)\Steam",
@@ -71,11 +74,13 @@ internal sealed class SteamArtwork : IDisposable
             };
             foreach (string root in roots)
             {
+                if (string.IsNullOrWhiteSpace(root)) continue;
                 string folder = Path.Combine(root, "appcache", "librarycache");
                 foreach (string location in new[] { Path.Combine(folder, id), folder })
                 {
                     if (!Directory.Exists(location)) continue;
-                    foreach (string pattern in new[] { "library_header.jpg", "library_capsule.jpg", "library_hero.jpg", id + "_header.jpg", id + "_library_600x900.jpg" })
+                    foreach (string pattern in location == folder ? new[] { id + "_header.jpg", id + "_library_600x900.jpg" } :
+                        new[] { "library_header.jpg", "header.jpg", "library_hero.jpg", "library_capsule.jpg" })
                     {
                         string[] paths = Directory.GetFiles(location, pattern, location == folder ? SearchOption.TopDirectoryOnly : SearchOption.AllDirectories);
                         foreach (string path in paths)
@@ -126,7 +131,7 @@ internal sealed class SteamArtwork : IDisposable
         return Text(data, "header_image");
     }
 
-    private void ReadCommunity(string html)
+    private void ReadCommunity(string html, string appId)
     {
         if (string.IsNullOrEmpty(html)) return;
         Match script = Regex.Match(html,
@@ -138,7 +143,7 @@ internal sealed class SteamArtwork : IDisposable
             Dictionary<string, object> root = Object(serializer.DeserializeObject(script.Groups[1].Value));
             string queryData = Text(Object(Value(root, "renderContext")), "queryData");
             if (!string.IsNullOrEmpty(queryData))
-                ReadAchievementNodes(serializer.DeserializeObject(queryData));
+                ReadAchievementNodes(serializer.DeserializeObject(queryData), appId);
         }
 
         // Older Steam Community pages render the name and image directly in HTML.
@@ -151,23 +156,36 @@ internal sealed class SteamArtwork : IDisposable
         }
     }
 
-    private void ReadAchievementNodes(object node)
+    // Steam Community can supply either full CDN URLs or bare filenames in its achievement schema.
+    private static string ResolveIcon(string appId, string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        Uri absolute;
+        if (Uri.TryCreate(value, UriKind.Absolute, out absolute))
+            return TryAllowedUri(value, true, out absolute) ? absolute.AbsoluteUri : null;
+        if (!Regex.IsMatch(appId ?? "", @"\A[0-9]{1,12}\z") || value.Length > 255 ||
+            !Regex.IsMatch(value, @"\A[\p{L}\p{N}_()., +\-]+\.(?:jpe?g|png)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return null;
+        return "https://shared.fastly.steamstatic.com/community_assets/images/apps/" + appId + "/" + Uri.EscapeDataString(value);
+    }
+
+    private void ReadAchievementNodes(object node, string appId)
     {
         Dictionary<string, object> item = Object(node);
         if (item != null)
         {
             string id = Text(item, "api_name");
             string name = Text(item, "name");
-            AddUrl(IconUrls, id, name, Text(item, "icon_achieved"));
-            AddUrl(LockedIconUrls, id, name, Text(item, "icon_unachieved"));
+            AddUrl(IconUrls, id, name, ResolveIcon(appId, Text(item, "icon_achieved")));
+            AddUrl(LockedIconUrls, id, name, ResolveIcon(appId, Text(item, "icon_unachieved")));
             foreach (object child in item.Values)
-                if (!(child is string)) ReadAchievementNodes(child);
+                if (!(child is string)) ReadAchievementNodes(child, appId);
         }
         else
         {
             IEnumerable children = node as IEnumerable;
             if (children != null && !(node is string))
-                foreach (object child in children) ReadAchievementNodes(child);
+                foreach (object child in children) ReadAchievementNodes(child, appId);
         }
     }
 
