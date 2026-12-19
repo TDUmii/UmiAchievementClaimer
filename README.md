@@ -4,9 +4,9 @@
 
 [English](#english) · [Tiếng Việt](#tiếng-việt) · [Build & tests](#build-and-tests) · [Changelog](docs/CHANGELOG.md) · [GitHub Actions](https://github.com/TDUmii/UmiAchievementClaimer/actions)
 
-**Current source version: 1.11.4** · Windows x64 · Portable EXE · English / Tiếng Việt
+**Current source version: 1.12.0** · Windows x64 · Portable EXE · English / Tiếng Việt
 
-> The newest development build is `dist/UmiAchievementClaimer.exe`. GitHub Releases may offer an older version until a release is explicitly tagged. The app displays its exact version at the top-right of the main window and in the window title.
+> The newest development build is `dist/UmiAchievementClaimer.exe`. The app checks the official GitHub release in the background and shows an UPDATE badge when a newer version exists. The update dialog downloads only the official executable, verifies its published SHA-256 checksum, and replaces the current portable executable after you approve the restart.
 
 ## English
 
@@ -60,7 +60,7 @@ The canonical executable is always **`dist/UmiAchievementClaimer.exe`**. To crea
 .\tools\package-release.ps1
 ```
 
-This produces `dist/UmiAchievementClaimer-v1.11.4-windows-x64-portable.zip` and `dist/SHA256SUMS.release.txt`. **Only after the new archive is successfully created, older versioned ZIPs in `dist` are deleted.** The build no longer creates a duplicate EXE in the repository root.
+This produces `dist/UmiAchievementClaimer-v1.12.0-windows-x64-portable.zip` and `dist/SHA256SUMS.release.txt`. **Only after the new archive is successfully created, older versioned ZIPs in `dist` are deleted.** The build no longer creates a duplicate EXE in the repository root.
 
 Personal preferences and optional snapshot history reside in `%APPDATA%\UmiAchievementClaimer`. Build cleanup never deletes this data. Snapshot history is scoped by **Windows user profile + Steam AppID**, not Steam account; avoid sharing a Windows profile across Steam accounts if you require account-specific historical comparisons.
 
@@ -76,9 +76,9 @@ cd UmiAchievementClaimer
 .\tools\package-release.ps1 -SkipBuild -SkipTests
 ```
 
-The source build embeds isolated x86/x64 workers in a single Windows desktop EXE. The local **1.11.4 regression suite (130 PASS / 0 FAIL)** includes checks that the non-native activity strip never paints an idle white line under Activity log, that the version label matches assembly metadata, and that the progress indicator appears only during work. The suite uses synthetic game and worker data; it **does not** perform a real Claim.
+The source build embeds isolated x86/x64 workers in a single Windows desktop EXE. The local **1.12.0 regression suite** includes checks that the non-native activity strip never paints an idle white line under Activity log, that the version label matches assembly metadata, and that the progress indicator appears only during work. The suite uses synthetic game and worker data; it **does not** perform a real Claim.
 
-See [UI review and test evidence](docs/QA_V1_11_4_UI.md), [Architecture](docs/ARCHITECTURE.md), [Design notes](DESIGN.md), [Product notes](PRODUCT.md) and [Changelog](docs/CHANGELOG.md).
+See [UI review and test evidence](docs/QA_V1_12_0_UI.md), [Architecture](docs/ARCHITECTURE.md), [Design notes](DESIGN.md), [Product notes](PRODUCT.md) and [Changelog](docs/CHANGELOG.md).
 
 ### Safety and limits
 
@@ -90,7 +90,7 @@ Use only with games and accounts you are authorized to access. Steamworks behavi
 
 **Umi Achievement Claimer** là công cụ Windows giúp tìm game Steam đã cài, xem thành tích và chỉ thay đổi các achievement mà người dùng **tự chọn và xác nhận**.
 
-**Phiên bản mã nguồn hiện tại: 1.11.4.** Số phiên bản hiển thị ở góc trên bên phải và trên thanh tiêu đề. File chạy mới nhất nằm tại `dist\UmiAchievementClaimer.exe`, không phải thư mục gốc dự án.
+**Phiên bản mã nguồn hiện tại: 1.12.0.** Số phiên bản hiển thị ở góc trên bên phải và trên thanh tiêu đề. File chạy mới nhất nằm tại `dist\UmiAchievementClaimer.exe`, không phải thư mục gốc dự án.
 
 ### Chức năng
 
@@ -99,6 +99,7 @@ Use only with games and accounts you are authorized to access. Steamworks behavi
 - **Kiểm tra và xử lý lỗi:** Preflight, Activity log, sao chép log, hủy và timeout; thông báo rõ khi không thể xác nhận trạng thái.
 - **Insights & Recovery:** thống kê, lưu tối đa 30 snapshot khác nhau mỗi AppID, xem lịch sử thay đổi, xuất CSV và đối chiếu trước/sau Claim bằng cách quét lại chỉ đọc; không tự Claim lại.
 - **Cài đặt:** tiếng Việt/Anh, giao diện Steam Midnight/Carbon/Arcade, màu tùy chỉnh.
+- **Cập nhật:** tự kiểm tra bản phát hành chính thức, hiện nút BẢN MỚI/UPDATE, kiểm tra SHA-256 và cài bản portable sau khi bạn đồng ý khởi động lại.
 - **Game không có achievement:** ứng dụng hiển thị thông báo riêng và vô hiệu hóa Claim, không tự xem kết quả 0 thành tích là lỗi.
 
 ### Sử dụng nhanh
@@ -123,4 +124,4 @@ Sau khi tạo gói portable mới thành công, chương trình đóng gói sẽ
 
 **Lưu ý an toàn:** quét không thay đổi thành tích; Claim cần người dùng xác nhận. Một số game không tương thích với Steam API hoặc dùng achievement phía máy chủ. Dữ liệu kiểm thử UI giả lập không chứng minh Claim thành công trên Steam thực tế.
 
-Xem [báo cáo UI 1.11.4](docs/QA_V1_11_4_UI.md) và [lịch sử thay đổi](docs/CHANGELOG.md).
+Xem [báo cáo UI 1.12.0](docs/QA_V1_12_0_UI.md) và [lịch sử thay đổi](docs/CHANGELOG.md).

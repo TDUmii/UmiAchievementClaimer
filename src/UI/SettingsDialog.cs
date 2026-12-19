@@ -20,6 +20,9 @@ internal sealed class SettingsDialog : Form
     private readonly Label activeThemeLabel = new Label();
     private readonly Panel languageCard = new Panel();
     private readonly Panel themeCard = new Panel();
+    private readonly Panel updateCard = new Panel();
+    private readonly Button updateButton = new UmiButton();
+    private readonly Label updateHintLabel = new Label();
     private readonly Action<bool> languageChanged;
 
     public bool English { get; private set; }
@@ -38,19 +41,20 @@ internal sealed class SettingsDialog : Form
         ShowInTaskbar = false;
         ShowIcon = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(574, 468);
+        ClientSize = new Size(574, 556);
         Padding = new Padding(24);
         BackColor = UiTheme.Canvas;
         ForeColor = UiTheme.Text;
         Font = UiTheme.Font(10F);
 
         TableLayoutPanel layout = new TableLayoutPanel {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0)
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = new Padding(0)
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
 
         Panel title = new Panel { Dock = DockStyle.Fill };
@@ -142,6 +146,27 @@ internal sealed class SettingsDialog : Form
         themeCard.Controls.Add(themeLayout);
         layout.Controls.Add(themeCard, 0, 2);
 
+        updateCard.Dock = DockStyle.Fill;
+        updateCard.BackColor = UiTheme.Surface;
+        updateCard.Margin = new Padding(0, 12, 0, 0);
+        updateCard.Padding = new Padding(18, 10, 18, 10);
+        updateHintLabel.Dock = DockStyle.Fill;
+        updateHintLabel.Font = UiTheme.Font(9.5F);
+        updateHintLabel.ForeColor = UiTheme.MutedText;
+        updateHintLabel.TextAlign = ContentAlignment.MiddleLeft;
+        UiTheme.StyleButton(updateButton, UmiButtonStyle.Secondary);
+        updateButton.Dock = DockStyle.Right;
+        updateButton.Width = 156;
+        updateButton.Margin = new Padding(14, 0, 0, 0);
+        updateButton.Click += delegate
+        {
+            using (AppUpdateDialog dialog = new AppUpdateDialog(English))
+                dialog.ShowDialog(this);
+        };
+        updateCard.Controls.Add(updateHintLabel);
+        updateCard.Controls.Add(updateButton);
+        layout.Controls.Add(updateCard, 0, 3);
+
         Panel footer = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 16, 0, 0) };
         Label savedInfo = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
             Text = "Changes are saved automatically", ForeColor = UiTheme.MutedText, Font = UiTheme.Font(9F), Name = "savedInfo" };
@@ -151,7 +176,7 @@ internal sealed class SettingsDialog : Form
         closeButton.Width = 124;
         footer.Controls.Add(savedInfo);
         footer.Controls.Add(closeButton);
-        layout.Controls.Add(footer, 0, 3);
+        layout.Controls.Add(footer, 0, 4);
         Controls.Add(layout);
 
         AcceptButton = closeButton;
@@ -192,6 +217,7 @@ internal sealed class SettingsDialog : Form
         BackColor = UiTheme.Canvas;
         ForeColor = UiTheme.Text;
         languageCard.BackColor = themeCard.BackColor = UiTheme.Surface;
+        updateCard.BackColor = UiTheme.Surface;
         headingLabel.ForeColor = languageLabel.ForeColor = themeLabel.ForeColor = UiTheme.Text;
         subtitleLabel.ForeColor = languageHintLabel.ForeColor = activeThemeLabel.ForeColor = UiTheme.MutedText;
         UiTheme.StyleButton(languageButton, UmiButtonStyle.Secondary);
@@ -201,6 +227,9 @@ internal sealed class SettingsDialog : Form
         UiTheme.StyleButton(arcadeButton, UiTheme.ActiveName == "Arcade" ? UmiButtonStyle.Primary : UmiButtonStyle.Secondary);
         UiTheme.StyleButton(closeButton, UmiButtonStyle.Primary);
         activeThemeLabel.Text = (English ? "Active theme: " : "Đang sử dụng: ") + UiTheme.ActiveName;
+        updateHintLabel.Text = English ? "Check the official release and install it after SHA-256 verification." :
+            "Kiểm tra bản chính thức và cài sau khi xác minh SHA-256.";
+        updateButton.Text = English ? "Check for updates" : "Kiểm tra cập nhật";
         Invalidate(true);
     }
 
@@ -220,7 +249,7 @@ internal sealed class SettingsDialog : Form
         Panel customRow = themeCard.Controls[0].Controls[2] as Panel;
         if (customRow != null && customRow.Controls["customNote"] != null)
             customRow.Controls["customNote"].Text = English ? "Choose a personal accent" : "Chọn màu nhấn riêng";
-        Control footer = Controls[0].Controls[3];
+        Control footer = Controls[0].Controls[4];
         if (footer.Controls["savedInfo"] != null)
             footer.Controls["savedInfo"].Text = English ? "Changes save automatically" : "Các thay đổi được lưu tự động";
     }

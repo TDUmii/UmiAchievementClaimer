@@ -1,3 +1,10 @@
+# v1.12.0
+
+- Added a verified in-app updater that checks the official GitHub release, downloads only the release executable, validates SHA256SUMS.release.txt, and replaces the portable executable after explicit restart approval.
+- Added a quiet startup update check with an UPDATE badge, plus an update panel in Settings and the existing Insights flow.
+- Kept Claim explicit and safe. Update discovery never starts a worker, changes Steam data, or blocks the achievement workflow.
+- Refined the Settings flow so language, appearance, and updates are grouped in one readable surface.
+
 ## 1.11.4 — 2026-10-23
 
 - Unified the Activity log card, header, viewport and TextBox into a single dark surface, removing the visible rectangular seam.

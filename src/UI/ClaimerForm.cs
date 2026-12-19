@@ -97,6 +97,7 @@ internal sealed class ClaimerForm : Form
     private readonly Button languageToggleButton = new UmiButton();
     private readonly Button themeButton = new UmiButton();
     private readonly Button settingsButton = new UmiButton();
+    private readonly Button updateButton = new UmiButton();
     private readonly Button preflightButton = new UmiButton();
     private readonly Button insightsButton = new UmiButton();
     private string rarityAppId;
@@ -105,6 +106,7 @@ internal sealed class ClaimerForm : Form
     private readonly Button sortButton = new UmiButton();
     private readonly ContextMenuStrip sortMenu = new ContextMenuStrip();
     private readonly System.Windows.Forms.Timer workerTimer = new System.Windows.Forms.Timer();
+    private readonly System.Windows.Forms.Timer updateCheckTimer = new System.Windows.Forms.Timer();
     private readonly Stopwatch workerClock = new Stopwatch();
     private string workerStopReason;
     private int lastVerifiedCount = -1;
@@ -167,6 +169,13 @@ internal sealed class ClaimerForm : Form
         };
 
         AppendLog(L("Sẵn sàng. Hãy chọn thư mục cài game Steam.", "Ready. Select a Steam game installation folder."));
+        updateCheckTimer.Interval = 3500;
+        updateCheckTimer.Tick += async delegate
+        {
+            updateCheckTimer.Stop();
+            await RefreshUpdateBadge();
+        };
+        updateCheckTimer.Start();
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -254,6 +263,17 @@ internal sealed class ClaimerForm : Form
 
         ConfigureButton(settingsButton, UmiButtonStyle.Ghost);
         settingsButton.Padding = new Padding(4, 0, 4, 0);
+        updateButton.Text = "UPDATE";
+        updateButton.AccessibleName = "Install an official Umi update";
+        updateButton.Width = 84;
+        updateButton.Height = 32;
+        updateButton.Visible = false;
+        ConfigureButton(updateButton, UmiButtonStyle.Accent);
+        updateButton.Click += delegate
+        {
+            using (AppUpdateDialog dialog = new AppUpdateDialog(English))
+                dialog.ShowDialog(this);
+        };
         steamStatusLabel.Dock = DockStyle.Fill;
         steamStatusLabel.TextAlign = ContentAlignment.MiddleCenter;
         steamStatusLabel.Font = UiTheme.DisplayFont(8.5F, FontStyle.Bold);
@@ -280,6 +300,7 @@ internal sealed class ClaimerForm : Form
         actions.Controls.Add(cancelWorkerButton);
         actions.Controls.Add(preflightButton);
         actions.Controls.Add(insightsButton);
+        actions.Controls.Add(updateButton);
         Panel steamStatusHost = new Panel { Width = 108, Height = 32, Margin = new Padding(0, 0, 6, 0) };
         steamStatusHost.Controls.Add(steamStatusLabel);
         actions.Controls.Add(steamStatusHost);
@@ -983,12 +1004,14 @@ internal sealed class ClaimerForm : Form
         languageToggleButton.Text = English ? "EN" : "VI";
         languageToggleButton.AccessibleDescription = English ? "Switch to Vietnamese" : "Chuyển sang English";
         settingsButton.Text = L("CÀI ĐẶT", "SETTINGS");
+        updateButton.Text = L("BẢN MỚI", "UPDATE");
         preflightButton.Text = L("KIỂM TRA", "PREFLIGHT");
         insightsButton.Text = L("THỐNG KÊ", "INSIGHTS");
         cancelWorkerButton.Text = L("HỦY", "CANCEL");
         UpdateSortButton();
         settingsButton.AccessibleDescription = L("Mở cài đặt giao diện và ngôn ngữ", "Open language and theme settings");
         informationToolTip.SetToolTip(settingsButton, settingsButton.AccessibleDescription);
+        informationToolTip.SetToolTip(updateButton, L("Có bản cập nhật chính thức", "Official update available"));
         informationToolTip.SetToolTip(themeButton, L("Đổi theme giao diện", "Change interface theme") + "  /  " + UiTheme.ActiveName);
         informationToolTip.SetToolTip(selectAllButton, L("Chọn tất cả mục đang hiện. Mục ẩn giữ nguyên.", "Select all visible results. Hidden selections are kept."));
         informationToolTip.SetToolTip(selectLockedButton, L("Chỉ chọn mục chưa mở trong kết quả đang hiện. Mục ẩn giữ nguyên.", "Select locked achievements in visible results. Hidden selections are kept."));
@@ -1068,6 +1091,7 @@ internal sealed class ClaimerForm : Form
         UiTheme.StyleButton(languageToggleButton, UmiButtonStyle.Ghost);
         UiTheme.StyleButton(themeButton, UmiButtonStyle.Ghost);
         UiTheme.StyleButton(settingsButton, UmiButtonStyle.Ghost);
+        UiTheme.StyleButton(updateButton, UmiButtonStyle.Accent);
         UiTheme.StyleButton(preflightButton, UmiButtonStyle.Secondary);
         UiTheme.StyleButton(insightsButton, UmiButtonStyle.Secondary);
         UiTheme.StyleButton(cancelWorkerButton, UmiButtonStyle.Secondary);
@@ -1162,13 +1186,34 @@ internal sealed class ClaimerForm : Form
         UpdateSelectionSummary();
     }
 
+    private async Task RefreshUpdateBadge()
+    {
+        if (IsDisposed || Disposing || workerProcess != null || detectingGame) return;
+        try
+        {
+            AppRelease release = await AppUpdate.CheckAsync();
+            if (IsDisposed || Disposing || release == null || !release.IsNewerThanCurrent) return;
+            updateButton.Visible = true;
+            if (headerActions != null) headerActions.Width = workerProcess == null ? 512 : 598;
+            updateButton.Text = L("BẢN MỚI", "UPDATE") + " " + release.Tag;
+            informationToolTip.SetToolTip(updateButton,
+                L("Có bản cập nhật chính thức " + release.Tag, "Official update available " + release.Tag));
+            AppendLog(L("Có bản cập nhật chính thức: ", "Official update available: ") + release.Tag);
+        }
+        catch (Exception error)
+        {
+            // Update discovery is a convenience and must never block scanning or Claim.
+            AppendLog(L("Không kiểm tra được cập nhật: ", "Update check unavailable: ") + error.Message);
+        }
+    }
+
     private void SetBusy(bool busy)
     {
         progress.Visible = busy;
         pageLayout.RowStyles[3].Height = busy ? Math.Max(3F, 3F * Font.Height / 15F) : 0F;
-        browseButton.Enabled = libraryButton.Enabled = pathBox.Enabled = languageToggleButton.Enabled = themeButton.Enabled = settingsButton.Enabled = preflightButton.Enabled = insightsButton.Enabled = !busy;
+        browseButton.Enabled = libraryButton.Enabled = pathBox.Enabled = languageToggleButton.Enabled = themeButton.Enabled = settingsButton.Enabled = preflightButton.Enabled = insightsButton.Enabled = updateButton.Enabled = !busy;
         cancelWorkerButton.Visible = busy && workerProcess != null;
-        if (headerActions != null) headerActions.Width = cancelWorkerButton.Visible ? 514 : 418;
+        if (headerActions != null) headerActions.Width = cancelWorkerButton.Visible ? (updateButton.Visible ? 598 : 514) : (updateButton.Visible ? 512 : 418);
         cancelWorkerButton.Enabled = workerProcess != null && string.IsNullOrEmpty(workerStopReason);
         sortButton.Enabled = !busy;
         scanButton.Enabled = !busy && Directory.Exists(pathBox.Text);
@@ -1907,6 +1952,8 @@ internal sealed class ClaimerForm : Form
         ClearArtwork();
         workerTimer.Stop();
         workerTimer.Dispose();
+        updateCheckTimer.Stop();
+        updateCheckTimer.Dispose();
         sortMenu.Dispose();
         selectionMenu.Dispose();
         if (brandLogo.Image != null) brandLogo.Image.Dispose();

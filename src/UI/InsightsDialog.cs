@@ -164,7 +164,7 @@ namespace UmiAchievementClaimer
             dismiss.DialogResult = DialogResult.Cancel;
             CancelButton = dismiss;
             export.Click += ExportCsv;
-            checkUpdate.Click += async delegate { await CheckForUpdate(); };
+            checkUpdate.Click += delegate { CheckForUpdate(); };
             rescan.Click += delegate { DialogResult = DialogResult.Retry; Close(); };
             RefreshData();
         }
@@ -306,43 +306,20 @@ namespace UmiAchievementClaimer
             }
         }
 
-        // The updater never installs untrusted binaries or initiates a download.
-        private async Task CheckForUpdate()
+        private void CheckForUpdate()
         {
             checkUpdate.Enabled = false;
-            updateStatus.Text = english ? "Checking GitHub Releases..." : "Đang kiểm tra GitHub Releases...";
+            updateStatus.Text = english ? "Opening the verified updater..." : "Đang mở trình cập nhật có kiểm chứng...";
             try
             {
-                string latest = await Task.Run(() => {
-                    var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/TDUmii/UmiAchievementClaimer/releases/latest");
-                    req.UserAgent = "UmiAchievementClaimer";
-                    req.Timeout = 9000;
-                    using (WebResponse response = req.GetResponse())
-                    using (StreamReader reader = new StreamReader(response.GetResponseStream()))
-                    {
-                        var item = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(reader.ReadToEnd());
-                        return item != null && item.ContainsKey("tag_name") ? Convert.ToString(item["tag_name"]) : "";
-                    }
-                });
-                if (IsDisposed || Disposing) return;
-                Version remote;
-                Version current = Assembly.GetExecutingAssembly().GetName().Version;
-                string versionString = (latest ?? "").TrimStart('v', 'V');
-                if (!Version.TryParse(versionString, out remote))
-                    updateStatus.Text = english ? "No comparable public release." : "Chưa có bản phát hành có thể so sánh.";
-                else if (remote > current)
-                {
-                    updateStatus.Text = (english ? "New release: " : "Bản mới: ") + latest;
-                    if (MessageBox.Show(this,
-                        english ? "Open the official GitHub Releases page?" : "Mở trang Releases GitHub chính thức?",
-                        latest, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                        Process.Start("https://github.com/TDUmii/UmiAchievementClaimer/releases/latest");
-                }
-                else updateStatus.Text = english ? "You are on the latest public version." : "Bạn đang dùng bản mới nhất đã phát hành.";
+                using (AppUpdateDialog dialog = new AppUpdateDialog(english))
+                    dialog.ShowDialog(this);
+                updateStatus.Text = english ? "Update check completed." : "Đã kiểm tra cập nhật.";
             }
-            catch (Exception)
+            catch (Exception error)
             {
-                if (!IsDisposed && !Disposing) updateStatus.Text = english ? "Update unavailable. Check GitHub manually." : "Không kiểm tra được. Hãy xem trên GitHub.";
+                if (!IsDisposed && !Disposing)
+                    updateStatus.Text = (english ? "Update unavailable: " : "Không thể cập nhật: ") + error.Message;
             }
             finally { if (!IsDisposed) checkUpdate.Enabled = true; }
         }

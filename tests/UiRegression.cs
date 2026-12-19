@@ -469,9 +469,9 @@ internal static class UiRegression
                     copyLog.FlatAppearance.MouseDownBackColor.ToArgb() == copyLog.BackColor.ToArgb(),
                     "Activity log actions never paint persistent filled hover pills");
                 Check(logToggle.Width <= 180, "log toggle has a compact unobtrusive click target");
-                Check(form.Text.Contains("v1.11.4"), "window caption includes the current assembly version");
+                Check(form.Text.Contains("v1.12.0"), "window caption includes the current assembly version");
                 Control version = Control(form, "versionLabel");
-                Check(version.Text == "v1.11.4" && version.Visible &&
+                Check(version.Text == "v1.12.0" && version.Visible &&
                     version.Parent == Control(form, "versionHost") &&
                     version.Bottom <= version.Parent.ClientSize.Height &&
                     version.Right <= version.Parent.ClientSize.Width,
